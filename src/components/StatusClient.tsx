@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -15,6 +15,7 @@ interface MediaCoverage {
 
 interface StatusClientProps {
   initialMedia: MediaCoverage[];
+  initialTotal: number;
 }
 
 function getTier(media: MediaCoverage): "tier3" | "tier2" | "tier1" {
@@ -50,33 +51,99 @@ const TIER_FILTER_ACTIVE = {
 
 const PAGE_SIZE = 24;
 
-export default function StatusClient({ initialMedia }: StatusClientProps) {
+export default function StatusClient({ initialMedia, initialTotal }: StatusClientProps) {
   const [filter, setFilter] = useState<"all" | "tier3" | "tier2" | "tier1">("all");
   const [search, setSearch] = useState("");
-  const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [items, setItems] = useState<MediaCoverage[]>(initialMedia);
+  const [total, setTotal] = useState<number>(initialTotal);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const isFirstRender = useRef(true);
 
-  const filteredMedia = useMemo(() => {
-    return initialMedia.filter((m) => {
-      const tier = getTier(m);
-      if (filter !== "all" && tier !== filter) return false;
-      if (search.trim() && !m.title.toLowerCase().includes(search.trim().toLowerCase()))
-        return false;
-      return true;
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const next = search.trim();
+      setDebouncedSearch(next);
+      if (filter === "all" && !next) {
+        setItems(initialMedia);
+        setTotal(initialTotal);
+      }
+    }, 200);
+    return () => clearTimeout(t);
+  }, [search, filter, initialMedia, initialTotal]);
+
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+    if (filter === "all" && !debouncedSearch) {
+      return;
+    }
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      paginated: "1",
+      limit: String(PAGE_SIZE),
+      offset: "0",
+      tier: filter === "all" ? "ALL" : filter.toUpperCase(),
     });
-  }, [initialMedia, filter, search]);
+    if (debouncedSearch) params.set("q", debouncedSearch);
 
-  const displayedMedia = useMemo(() => {
-    return filteredMedia.slice(0, visibleCount);
-  }, [filteredMedia, visibleCount]);
+    Promise.resolve()
+      .then(() => {
+        if (!controller.signal.aborted) setLoading(true);
+        return fetch(`/api/media?${params.toString()}`, { signal: controller.signal });
+      })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setItems(Array.isArray(data.items) ? data.items : []);
+        setTotal(typeof data.total === "number" ? data.total : 0);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [filter, debouncedSearch]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || items.length >= total) return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({
+        paginated: "1",
+        limit: String(PAGE_SIZE),
+        offset: String(items.length),
+        tier: filter === "all" ? "ALL" : filter.toUpperCase(),
+      });
+      if (debouncedSearch) params.set("q", debouncedSearch);
+      const res = await fetch(`/api/media?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        const nextItems: MediaCoverage[] = Array.isArray(data.items) ? data.items : [];
+        setItems((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          return [...prev, ...nextItems.filter((m) => !seen.has(m.id))];
+        });
+        if (typeof data.total === "number") setTotal(data.total);
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const handleFilterChange = (f: "all" | "tier3" | "tier2" | "tier1") => {
     setFilter(f);
-    setVisibleCount(PAGE_SIZE);
+    if (f === "all" && !debouncedSearch) {
+      setItems(initialMedia);
+      setTotal(initialTotal);
+    }
   };
 
   const handleSearchChange = (v: string) => {
     setSearch(v);
-    setVisibleCount(PAGE_SIZE);
   };
 
   return (
@@ -125,8 +192,8 @@ export default function StatusClient({ initialMedia }: StatusClientProps) {
 
       {/* Results count */}
       <p className="text-sm text-slate-400">
-        Menampilkan <span className="text-white font-semibold">{displayedMedia.length}</span> dari{" "}
-        <span className="text-white font-semibold">{filteredMedia.length}</span> seri
+        Menampilkan <span className="text-white font-semibold">{items.length}</span> dari{" "}
+        <span className="text-white font-semibold">{total}</span> seri
         {filter !== "all" && (
           <>
             &nbsp;|&nbsp;
@@ -138,7 +205,13 @@ export default function StatusClient({ initialMedia }: StatusClientProps) {
       </p>
 
       {/* Grid */}
-      {filteredMedia.length === 0 ? (
+      {loading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="rounded-2xl bg-white/[0.03] ring-1 ring-white/5 h-80 animate-pulse" />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
         <div className="p-14 text-center rounded-2xl bg-white/[0.03] ring-1 ring-white/10">
           <p className="text-slate-300 text-sm font-medium mb-4">
             Tidak ada seri yang cocok dengan filter atau pencarian.
@@ -156,7 +229,7 @@ export default function StatusClient({ initialMedia }: StatusClientProps) {
       ) : (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {displayedMedia.map((m) => {
+            {items.map((m) => {
               const tier = getTier(m);
               return (
                 <Link
@@ -236,18 +309,19 @@ export default function StatusClient({ initialMedia }: StatusClientProps) {
           </div>
 
           {/* Show More Button */}
-          {filteredMedia.length > visibleCount && (
+          {total > items.length && (
             <div className="mt-10 flex flex-col items-center justify-center gap-3">
               <p className="text-xs text-slate-400 font-medium">
-                Menampilkan <span className="text-white font-bold">{displayedMedia.length}</span> dari{" "}
-                <span className="text-white font-bold">{filteredMedia.length}</span> seri
+                Menampilkan <span className="text-white font-bold">{items.length}</span> dari{" "}
+                <span className="text-white font-bold">{total}</span> seri
               </p>
               <button
                 type="button"
-                onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-                className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-950/50 hover:shadow-indigo-500/25 ring-1 ring-white/10 transition-all cursor-pointer flex items-center gap-2"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-indigo-950/50 hover:shadow-indigo-500/25 ring-1 ring-white/10 transition-all cursor-pointer flex items-center gap-2"
               >
-                <span>Tampilkan Lebih Banyak</span>
+                <span>{loadingMore ? "Memuat..." : "Tampilkan Lebih Banyak"}</span>
               </button>
             </div>
           )}

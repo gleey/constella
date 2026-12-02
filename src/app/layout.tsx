@@ -25,7 +25,7 @@ function resolveMetadataBase(): URL {
 
 export const metadata: Metadata = {
   metadataBase: resolveMetadataBase(),
-  title: "Constella — Zero-Spoiler Character Map",
+  title: "Constella",
   description:
     "Explore manga & manhwa character relationships chapter by chapter, without spoilers",
   openGraph: {

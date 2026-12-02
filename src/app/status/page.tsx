@@ -20,12 +20,6 @@ interface MediaCoverage {
   relationshipCount: number;
 }
 
-function getTier(media: MediaCoverage): "tier3" | "tier2" | "tier1" {
-  if (media.relationshipCount > 0) return "tier3";
-  if (media.characterCount > 0) return "tier2";
-  return "tier1";
-}
-
 const TIER_LABELS = {
   tier3: "Tier 3 — Relasi Aktif",
   tier2: "Tier 2 — Karakter Saja",
@@ -60,20 +54,27 @@ function formatRelativeTime(isoString: string | null): string {
 }
 
 export default async function StatusPage() {
-  const allMedia = await prisma.media.findMany({
-    select: {
-      id: true,
-      title: true,
-      coverImage: true,
-      totalChapters: true,
-      _count: {
-        select: { characters: true, relationships: true },
+  const [total, tier3, tier2, tier1, initialRows] = await Promise.all([
+    prisma.media.count(),
+    prisma.media.count({ where: { relationships: { some: {} } } }),
+    prisma.media.count({ where: { characters: { some: {} }, relationships: { none: {} } } }),
+    prisma.media.count({ where: { characters: { none: {} } } }),
+    prisma.media.findMany({
+      select: {
+        id: true,
+        title: true,
+        coverImage: true,
+        totalChapters: true,
+        _count: {
+          select: { characters: true, relationships: true },
+        },
       },
-    },
-    orderBy: { title: "asc" },
-  });
+      orderBy: [{ relationships: { _count: "desc" } }, { title: "asc" }],
+      take: 24,
+    }),
+  ]);
 
-  const mediaWithCoverage: MediaCoverage[] = allMedia.map((m) => ({
+  const initialMedia: MediaCoverage[] = initialRows.map((m) => ({
     id: m.id,
     title: m.title,
     coverImage: m.coverImage,
@@ -82,12 +83,7 @@ export default async function StatusPage() {
     relationshipCount: m._count.relationships,
   }));
 
-  const stats = {
-    total: mediaWithCoverage.length,
-    tier3: mediaWithCoverage.filter((m) => getTier(m) === "tier3").length,
-    tier2: mediaWithCoverage.filter((m) => getTier(m) === "tier2").length,
-    tier1: mediaWithCoverage.filter((m) => getTier(m) === "tier1").length,
-  };
+  const stats = { total, tier3, tier2, tier1 };
 
   const syncStatus = getBackgroundSyncStatus();
 
@@ -228,7 +224,8 @@ export default async function StatusPage() {
 
         {/* Client-side Filter/Search Component */}
         <StatusClient
-          initialMedia={mediaWithCoverage}
+          initialMedia={initialMedia}
+          initialTotal={stats.total}
         />
       </div>
     </div>

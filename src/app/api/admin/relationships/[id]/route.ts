@@ -16,12 +16,24 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
   const { id } = await ctx.params;
 
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
     const { relationType, validFrom, validUntil, isSensitive } = body;
 
     const existing = await prisma.relationship.findUnique({ where: { id } });
     if (!existing) {
       return NextResponse.json({ error: "Relationship not found" }, { status: 404 });
+    }
+
+    let nextRelationType = existing.relationType;
+    if (relationType !== undefined) {
+      const trimmed = typeof relationType === "string" ? relationType.trim() : "";
+      if (!trimmed) {
+        return NextResponse.json({ error: "relationType must be a non-empty string" }, { status: 400 });
+      }
+      nextRelationType = trimmed;
     }
 
     const from = validFrom !== undefined ? parseInt(validFrom, 10) : existing.validFrom;
@@ -44,7 +56,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
     const updated = await prisma.relationship.update({
       where: { id },
       data: {
-        relationType: relationType ?? existing.relationType,
+        relationType: nextRelationType,
         validFrom: from,
         validUntil: until,
         isSensitive: isSensitive !== undefined ? !!isSensitive : existing.isSensitive,

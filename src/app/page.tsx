@@ -15,6 +15,8 @@ interface MediaItem {
   status?: string;
   contentRating?: "SAFE" | "SUGGESTIVE_18" | string;
   genres?: string[];
+  characterCount?: number;
+  relationshipCount?: number;
 }
 
 // Curated metadata for presentation
@@ -288,7 +290,21 @@ const PAGE_SIZE = 24;
 export default function HomePage() {
   const [mediaList, setMediaList] = useState<MediaItem[]>([]);
   const [featuredMedia, setFeaturedMedia] = useState<MediaItem[]>([]);
+  const [totalFiltered, setTotalFiltered] = useState<number>(0);
+  const [totalAll, setTotalAll] = useState<number>(0);
+  const [popularGenres, setPopularGenres] = useState<string[]>([
+    "Action",
+    "Fantasy",
+    "Murim",
+    "Adventure",
+    "Reincarnation",
+    "Supernatural",
+    "Tower",
+    "Comedy",
+  ]);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [searchSuggestions, setSearchSuggestions] = useState<MediaItem[]>([]);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
@@ -296,13 +312,9 @@ export default function HomePage() {
   const [selectedType, setSelectedType] = useState<string>("ALL");
   const [selectedRating, setSelectedRating] = useState<string>("SAFE");
   const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
-  const filterKey = `${search}::${selectedType}::${selectedRating}::${selectedStatus}`;
-  const [pagination, setPagination] = useState<{ key: string; count: number }>({
-    key: filterKey,
-    count: PAGE_SIZE,
-  });
-  const visibleCount = pagination.key === filterKey ? pagination.count : PAGE_SIZE;
+  const [selectedTier, setSelectedTier] = useState<string>("TIER3");
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const carouselRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const isDraggingRef = useRef(false);
@@ -385,107 +397,138 @@ export default function HomePage() {
     setIsDragging(false);
   };
 
+  // Debounce search input for server-side catalog & suggestion queries
   useEffect(() => {
-    async function loadMedia() {
-      try {
-        const res = await fetch("/api/media");
-        if (res.ok) {
-          const list: MediaItem[] = await res.json();
-          setMediaList(list);
-          // Featured rail tampil acak tiap kali halaman dibuka, tanpa mengubah
-          // urutan katalog di bawah (tetap urutan API).
-          // Sembunyikan konten suggestive / 18+ dari Featured Today.
-          const featuredPool = list.filter((m) => m.contentRating !== "SUGGESTIVE_18");
-          for (let i = featuredPool.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [featuredPool[i], featuredPool[j]] = [featuredPool[j], featuredPool[i]];
-          }
-          setFeaturedMedia(featuredPool.slice(0, 20));
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Load Featured Today showcase once (small Tier 3 SAFE pool)
+  useEffect(() => {
+    let active = true;
+    fetch("/api/media?featured=1")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.items) return;
+        const pool = [...(data.items as MediaItem[])];
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [pool[i], pool[j]] = [pool[j], pool[i]];
         }
-      } catch (err) {
-        console.error("Failed to load media catalog", err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadMedia();
+        setFeaturedMedia(pool.slice(0, 20));
+      })
+      .catch((err) => console.error("Failed to load featured media", err));
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Filter list by Type, Search, Content Rating, and Release Status
-  const filteredMedia = useMemo(() => {
-    return mediaList.filter((m) => {
-      // Search
-      if (search.trim()) {
-        const query = search.toLowerCase();
-        const matchesTitle = m.title.toLowerCase().includes(query);
-        const matchesType = m.type.toLowerCase().includes(query);
-        const matchesGenres = m.genres?.some((g) => g.toLowerCase().includes(query));
-        if (!matchesTitle && !matchesType && !matchesGenres) return false;
-      }
+  // Load first page of catalog whenever server filters or debounced search change
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadFirstPage() {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams({
+          paginated: "1",
+          meta: "1",
+          limit: String(PAGE_SIZE),
+          offset: "0",
+          type: selectedType,
+          rating: selectedRating,
+          status: selectedStatus,
+          tier: selectedTier,
+        });
+        if (debouncedSearch) params.set("q", debouncedSearch);
 
-      // Type filter
-      if (selectedType === "MANHWA" && m.type !== "MANHWA") return false;
-      if (selectedType === "MANGA" && m.type !== "MANGA") return false;
-
-      // Content Rating filter: "Safe" vs "Suggestive / 18+"
-      if (selectedRating === "SAFE" && m.contentRating === "SUGGESTIVE_18") return false;
-      if (selectedRating === "SUGGESTIVE_18" && m.contentRating !== "SUGGESTIVE_18") return false;
-
-      // Release Status filter: "Releasing" vs "Finished"
-      if (selectedStatus === "RELEASING" && m.status !== "RELEASING") return false;
-      if (selectedStatus === "FINISHED" && m.status !== "FINISHED") return false;
-
-      return true;
-    });
-  }, [mediaList, search, selectedType, selectedRating, selectedStatus]);
-
-  // Slice displayed media for performance
-  const displayedMedia = useMemo(() => {
-    return filteredMedia.slice(0, visibleCount);
-  }, [filteredMedia, visibleCount]);
-
-  // Extract popular genres dynamically from media catalog
-  const popularGenres = useMemo(() => {
-    const genreMap: Record<string, number> = {};
-    for (const m of mediaList) {
-      const genres = m.genres || MEDIA_META[m.title]?.genres || [];
-      for (const g of genres) {
-        genreMap[g] = (genreMap[g] || 0) + 1;
+        const res = await fetch(`/api/media?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setMediaList(Array.isArray(data.items) ? data.items : []);
+          setTotalFiltered(typeof data.total === "number" ? data.total : 0);
+          if (typeof data.totalAll === "number") setTotalAll(data.totalAll);
+          if (Array.isArray(data.popularGenres) && data.popularGenres.length > 0) {
+            setPopularGenres(data.popularGenres);
+          }
+        }
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === "AbortError")) {
+          console.error("Failed to load media catalog", err);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     }
-    const sorted = Object.entries(genreMap)
-      .sort((a, b) => b[1] - a[1])
-      .map(([name]) => name);
+    loadFirstPage();
+    return () => controller.abort();
+  }, [debouncedSearch, selectedType, selectedRating, selectedStatus, selectedTier]);
 
-    return sorted.length > 0
-      ? sorted.slice(0, 8)
-      : ["Action", "Fantasy", "Murim", "Adventure", "Reincarnation", "Supernatural", "Tower", "Comedy"];
-  }, [mediaList]);
+  const handleLoadMore = async () => {
+    if (loadingMore || mediaList.length >= totalFiltered) return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({
+        paginated: "1",
+        limit: String(PAGE_SIZE),
+        offset: String(mediaList.length),
+        type: selectedType,
+        rating: selectedRating,
+        status: selectedStatus,
+        tier: selectedTier,
+      });
+      if (debouncedSearch) params.set("q", debouncedSearch);
+
+      const res = await fetch(`/api/media?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        const nextItems: MediaItem[] = Array.isArray(data.items) ? data.items : [];
+        setMediaList((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          return [...prev, ...nextItems.filter((m) => !seen.has(m.id))];
+        });
+        if (typeof data.total === "number") setTotalFiltered(data.total);
+      }
+    } catch (err) {
+      console.error("Failed to load more media", err);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // Search autocomplete across ALL tiers so users can still locate any title
+  useEffect(() => {
+    if (!debouncedSearch) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      paginated: "1",
+      limit: "6",
+      offset: "0",
+      rating: selectedRating,
+      q: debouncedSearch,
+    });
+    fetch(`/api/media?${params.toString()}`, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.items) setSearchSuggestions(data.items);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [debouncedSearch, selectedRating]);
+
+  const visibleSuggestions = debouncedSearch ? searchSuggestions : [];
 
   // Featured recommendation series (curated titles first, then fallback)
   const recommendedSeries = useMemo(() => {
-    const curated = mediaList.filter(
-      (m) => m.contentRating !== "SUGGESTIVE_18" && Boolean(MEDIA_META[m.title]),
-    );
-    const pool = curated.length >= 4 ? curated : mediaList.filter((m) => m.contentRating !== "SUGGESTIVE_18");
+    const curated = featuredMedia.filter((m) => Boolean(MEDIA_META[m.title]));
+    const pool = curated.length >= 4 ? curated : featuredMedia;
     return pool.slice(0, 4);
-  }, [mediaList]);
-
-  // Dynamic search suggestions matching title / type / genre
-  const searchSuggestions = useMemo(() => {
-    if (!search.trim()) return [];
-    const q = search.toLowerCase();
-    return mediaList
-      .filter((m) => {
-        const matchTitle = m.title.toLowerCase().includes(q);
-        const matchType = m.type.toLowerCase().includes(q);
-        const matchGenre = (m.genres || MEDIA_META[m.title]?.genres)?.some((g) =>
-          g.toLowerCase().includes(q)
-        );
-        return matchTitle || matchType || matchGenre;
-      })
-      .slice(0, 6);
-  }, [mediaList, search]);
+  }, [featuredMedia]);
 
   const scrollLeft = () => {
     if (carouselRef.current) {
@@ -558,7 +601,7 @@ export default function HomePage() {
                 />
               ))}
             </div>
-          ) : mediaList.length > 0 ? (
+          ) : featuredMedia.length > 0 ? (
             <div
               ref={carouselRef}
               onPointerDown={handlePointerDown}
@@ -689,9 +732,9 @@ export default function HomePage() {
             </div>
             <div className="flex items-center gap-2 self-start sm:self-end">
               <span className="px-3 py-1 rounded-full text-xs font-mono font-semibold bg-white/5 border border-white/10 text-slate-300">
-                {displayedMedia.length < filteredMedia.length
-                  ? `${displayedMedia.length} dari ${filteredMedia.length} Series`
-                  : `${filteredMedia.length} / ${mediaList.length} Series`}
+                {mediaList.length < totalFiltered
+                  ? `${mediaList.length} dari ${totalFiltered} Series`
+                  : `${totalFiltered} / ${totalAll || totalFiltered} Series`}
               </span>
             </div>
           </div>
@@ -754,10 +797,10 @@ export default function HomePage() {
                 {search.trim() ? (
                   <div>
                     <div className="px-3 py-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      <span>Hasil Pencarian Judul &amp; Genre ({searchSuggestions.length})</span>
+                      <span>Hasil Pencarian Judul &amp; Genre ({visibleSuggestions.length})</span>
                       <span className="text-indigo-400 font-mono font-normal">Esc untuk menutup</span>
                     </div>
-                    {searchSuggestions.length === 0 ? (
+                    {visibleSuggestions.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-400">
                         <p className="font-semibold text-slate-300">
                           Tidak ada cerita yang cocok dengan &ldquo;{search}&rdquo;
@@ -775,7 +818,7 @@ export default function HomePage() {
                       </div>
                     ) : (
                       <div className="divide-y divide-white/5">
-                        {searchSuggestions.map((m) => {
+                        {visibleSuggestions.map((m) => {
                           const meta = MEDIA_META[m.title];
                           const genres = m.genres || meta?.genres || [];
                           return (
@@ -802,6 +845,19 @@ export default function HomePage() {
                                   <span className="text-[10px] text-slate-400 font-mono">
                                     {m.totalChapters} Chapters
                                   </span>
+                                  {(m.relationshipCount ?? 0) > 0 ? (
+                                    <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30">
+                                      Graph Ready
+                                    </span>
+                                  ) : (m.characterCount ?? 0) > 0 ? (
+                                    <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30">
+                                      Cast Only
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-500/15 text-slate-400 ring-1 ring-white/10">
+                                      Metadata
+                                    </span>
+                                  )}
                                 </div>
                                 <h4 className="text-xs sm:text-sm font-bold text-white group-hover:text-indigo-300 transition-colors truncate">
                                   {m.title}
@@ -960,15 +1016,42 @@ export default function HomePage() {
                     : "text-emerald-400/70"
                 }
               />
+              {/* Tier / Graph Ready filter dropdown */}
+              <FilterDropdown
+                value={selectedTier}
+                onChange={setSelectedTier}
+                ariaLabel="Filter Graph Readiness"
+                icon={SparklesIcon}
+                options={[
+                  { value: "TIER3", label: "Graph Ready" },
+                  { value: "ALL", label: "All Series" },
+                  { value: "TIER2", label: "Cast Only" },
+                  { value: "TIER1", label: "Metadata Only" },
+                ]}
+                activeClass={
+                  selectedTier === "ALL"
+                    ? "bg-indigo-500/15 text-indigo-200 ring-1 ring-indigo-500/40"
+                    : "bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40"
+                }
+                inactiveClass="bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                iconActiveClass={selectedTier === "ALL" ? "text-indigo-400" : "text-amber-400"}
+                iconInactiveClass="text-emerald-400"
+                chevronClass={selectedTier === "ALL" ? "text-indigo-400/70" : "text-emerald-400/70"}
+              />
             </div>
 
             {/* Reset filters if any active */}
-            {(selectedType !== "ALL" || selectedStatus !== "ALL" || selectedRating !== "SAFE" || search) && (
+            {(selectedType !== "ALL" ||
+              selectedStatus !== "ALL" ||
+              selectedRating !== "SAFE" ||
+              selectedTier !== "TIER3" ||
+              search) && (
               <button
                 onClick={() => {
                   setSelectedType("ALL");
                   setSelectedStatus("ALL");
                   setSelectedRating("SAFE");
+                  setSelectedTier("TIER3");
                   setSearch("");
                 }}
                 className="text-xs text-indigo-400 hover:text-indigo-300 font-medium px-2.5 py-1.5 rounded-lg transition hover:bg-white/5 cursor-pointer ml-auto flex items-center gap-1.5"
@@ -990,7 +1073,7 @@ export default function HomePage() {
               />
             ))}
           </div>
-        ) : filteredMedia.length === 0 ? (
+        ) : mediaList.length === 0 ? (
           <div className="p-14 text-center rounded-2xl bg-white/[0.03] ring-1 ring-white/10">
             <p className="text-slate-300 text-sm font-medium mb-4">
               No manga/manhwa found matching your filters
@@ -1001,6 +1084,7 @@ export default function HomePage() {
                 setSelectedType("ALL");
                 setSelectedRating("SAFE");
                 setSelectedStatus("ALL");
+                setSelectedTier("TIER3");
               }}
               className="px-5 py-2.5 rounded-full bg-indigo-500/15 text-[#a5b4fc] text-xs font-semibold ring-1 ring-indigo-500/40 hover:bg-indigo-500/25 transition cursor-pointer"
             >
@@ -1010,7 +1094,7 @@ export default function HomePage() {
         ) : (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5 sm:gap-6">
-              {displayedMedia.map((m) => {
+              {mediaList.map((m) => {
                 const meta = MEDIA_META[m.title];
                 return (
                   <Link
@@ -1056,6 +1140,11 @@ export default function HomePage() {
                             18+
                           </span>
                         )}
+                        {(m.relationshipCount ?? 0) > 0 && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide bg-emerald-950/85 text-emerald-300 ring-1 ring-emerald-500/35 backdrop-blur-md">
+                            Graph Ready
+                          </span>
+                        )}
                       </div>
                       {meta?.rating && (
                         <div className="absolute top-2.5 right-2.5">
@@ -1093,18 +1182,19 @@ export default function HomePage() {
             </div>
 
             {/* Load More Button */}
-            {filteredMedia.length > visibleCount && (
+            {totalFiltered > mediaList.length && (
               <div className="mt-12 flex flex-col items-center justify-center gap-3">
                 <p className="text-xs text-slate-400 font-medium">
-                  Menampilkan <span className="text-white font-bold">{displayedMedia.length}</span> dari{" "}
-                  <span className="text-white font-bold">{filteredMedia.length}</span> cerita
+                  Menampilkan <span className="text-white font-bold">{mediaList.length}</span> dari{" "}
+                  <span className="text-white font-bold">{totalFiltered}</span> cerita
                 </p>
                 <button
                   type="button"
-                  onClick={() => setPagination({ key: filterKey, count: visibleCount + PAGE_SIZE })}
-                  className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-950/50 hover:shadow-indigo-500/25 ring-1 ring-white/10 transition-all cursor-pointer flex items-center gap-2"
+                  onClick={handleLoadMore}
+                  disabled={loadingMore}
+                  className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-indigo-950/50 hover:shadow-indigo-500/25 ring-1 ring-white/10 transition-all cursor-pointer flex items-center gap-2"
                 >
-                  <span>Tampilkan Lebih Banyak</span>
+                  <span>{loadingMore ? "Memuat..." : "Tampilkan Lebih Banyak"}</span>
                 </button>
               </div>
             )}

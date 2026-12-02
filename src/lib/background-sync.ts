@@ -29,6 +29,7 @@ import { normalizeName, shouldMergeCharacters, canonicalizeName } from "./name-d
 import { saveMediaRelations } from "./media-relations";
 import { validateTemporalBounds } from "./temporal";
 import { resolveTotalChapters } from "./chapter-count";
+import { acquireSyncLock, SYNC_LOCKS } from "./sync-lock";
 import { isBrokenImageUrl } from "./auto-sync";
 import { GoogleGenAI } from "@google/genai";
 
@@ -97,6 +98,15 @@ export function getBackgroundSyncStatus(): BackgroundSyncState {
  * All API responses are cached in-memory (6-12h TTL).
  */
 async function runCatalogSync(targetAnilistId?: number) {
+  const lock = targetAnilistId
+    ? { acquired: true, release: async () => {} }
+    : await acquireSyncLock(SYNC_LOCKS.CATALOG);
+  if (!lock.acquired) {
+    addLog("[Catalog Sync] Dilewati: proses catalog sync CLI/lain sedang memegang advisory lock PostgreSQL.");
+    return;
+  }
+
+  try {
   let targets: { anilistId: number; titleHint?: string }[] = [];
 
   if (targetAnilistId) {
@@ -543,6 +553,9 @@ async function runCatalogSync(targetAnilistId?: number) {
   }
 
   addLog("[Catalog Sync] Sinkronisasi katalog selesai!");
+  } finally {
+    await lock.release();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -674,6 +687,15 @@ REQUIREMENTS:
  * CONSUMES AI TOKENS — only triggered manually via API.
  */
 async function runLoreSync(targetAnilistId?: number, batch?: number) {
+  const lock = targetAnilistId
+    ? { acquired: true, release: async () => {} }
+    : await acquireSyncLock(SYNC_LOCKS.LORE);
+  if (!lock.acquired) {
+    addLog("[Lore Sync] Dilewati: proses lore sync CLI/lain sedang memegang advisory lock PostgreSQL.");
+    return;
+  }
+
+  try {
   let mediaList: Array<{ id: string; anilistId: number; title: string; totalChapters: number; chapterNumberingSource: string; type: string }>;
 
   if (targetAnilistId) {
@@ -1020,6 +1042,9 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
   }
 
   addLog("[Lore Sync] Ekstraksi lore selesai!");
+  } finally {
+    await lock.release();
+  }
 }
 
 // ---------------------------------------------------------------------------

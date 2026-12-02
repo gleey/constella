@@ -37,12 +37,37 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
 
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
     const { mediaId, sourceCharacterId, targetCharacterId, relationType, validFrom, validUntil, isSensitive } = body;
+    const trimmedType = typeof relationType === "string" ? relationType.trim() : "";
 
-    if (!mediaId || !sourceCharacterId || !targetCharacterId || !relationType) {
+    if (!mediaId || !sourceCharacterId || !targetCharacterId || !trimmedType) {
       return NextResponse.json(
         { error: "Missing required fields: mediaId, sourceCharacterId, targetCharacterId, relationType" },
+        { status: 400 },
+      );
+    }
+
+    if (sourceCharacterId === targetCharacterId) {
+      return NextResponse.json(
+        { error: "Source and target characters must be different" },
+        { status: 400 },
+      );
+    }
+
+    const matchingChars = await prisma.character.findMany({
+      where: {
+        mediaId,
+        id: { in: [sourceCharacterId, targetCharacterId] },
+      },
+      select: { id: true },
+    });
+    if (matchingChars.length !== 2) {
+      return NextResponse.json(
+        { error: "Source and target characters must belong to the specified media" },
         { status: 400 },
       );
     }
@@ -64,7 +89,7 @@ export async function POST(req: NextRequest) {
         mediaId,
         sourceCharacterId,
         targetCharacterId,
-        relationType,
+        relationType: trimmedType,
         validFrom: from,
         validUntil: until,
         isSensitive: !!isSensitive,

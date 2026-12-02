@@ -1473,6 +1473,17 @@ export async function resolveFandomWikiSubdomain(
   return null;
 }
 
+function isPlaceholderImageUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    lower.includes("placeholder") ||
+    lower.includes("default.jpg") ||
+    lower.includes("_default.") ||
+    lower.includes("no_image") ||
+    lower.includes("no-image")
+  );
+}
+
 /**
  * Fetch character image directly from Fandom MediaWiki pageimages API.
  * Follows redirects and tests aliases and search matches automatically.
@@ -1515,7 +1526,7 @@ export async function fetchCharacterImage(
         if (pageId === "-1") continue;
         const p = pages[pageId];
         const src = p.original?.source || p.thumbnail?.source;
-        if (src && !src.includes("default") && !src.includes("placeholder")) {
+        if (src && !isPlaceholderImageUrl(src)) {
           cacheSet(cacheKey, src, FANDOM_CACHE_TTL);
           return src;
         }
@@ -1570,7 +1581,7 @@ export async function fetchCharacterImage(
             if (pageId === "-1") continue;
             const p = pages[pageId];
             const src = p.original?.source || p.thumbnail?.source;
-            if (src && !src.includes("default") && !src.includes("placeholder")) {
+            if (src && !isPlaceholderImageUrl(src)) {
               cacheSet(cacheKey, src, FANDOM_CACHE_TTL);
               return src;
             }
@@ -2151,9 +2162,10 @@ export async function fetchFandomCategoryCharactersPaginated(
           if (seen.has(title.toLowerCase())) continue;
           seen.add(title.toLowerCase());
 
+          const rawImg = page.thumbnail?.source || page.original?.source || "";
           results.push({
             name: title,
-            imageUrl: page.thumbnail?.source || page.original?.source || "",
+            imageUrl: rawImg && !isPlaceholderImageUrl(rawImg) ? rawImg : "",
           });
         }
 
