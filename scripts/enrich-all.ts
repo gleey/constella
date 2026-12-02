@@ -481,9 +481,16 @@ async function main() {
   console.log("======================================================");
 }
 
-main()
-  .catch((e) => {
-    console.error("FATAL ERROR:", e);
-    process.exit(1);
-  })
-  .finally(() => prisma.$disconnect());
+const isDirectRun =
+  typeof process !== "undefined" &&
+  Array.isArray(process.argv) &&
+  process.argv[1]?.replace(/\\/g, "/").endsWith("/enrich-all.ts");
+
+if (isDirectRun) {
+  main()
+    .catch((e) => {
+      console.error("FATAL ERROR:", e);
+      process.exit(1);
+    })
+    .finally(() => prisma.$disconnect());
+}

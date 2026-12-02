@@ -81,4 +81,21 @@ assert.equal(edgeBend("a", "missing", new Map([["a", P(0, 0)]])), 0);
   assert.notEqual(first, 0);
 }
 
+// Node dragged onto an already-bent curve → escalates bend or flips sides to clear both nodes.
+{
+  const pos = new Map([
+    ["a", P(0, 0)],
+    ["b", P(300, 0)],
+    ["d", P(150, -10)], // forces bend toward +y
+    ["c", P(150, 45)],  // blocks the default +90/+45 apex
+  ]);
+  const bend = edgeBend("a", "b", pos);
+  assert.ok(Math.abs(bend) > 100, `expected stronger bend or flip to clear c, got ${bend}`);
+  // At u=0.5, apex y = 0.5 * bend must clear both d (-10) and c (+45) by >= 42.
+  const apexY = 0.5 * bend;
+  assert.ok(Math.abs(apexY - -10) >= 42, `apex ${apexY} hits d`);
+  assert.ok(Math.abs(apexY - 45) >= 42, `apex ${apexY} hits c`);
+  assert.equal(edgeBend("b", "a", pos), -bend);
+}
+
 console.log("edge-routing: all checks passed");

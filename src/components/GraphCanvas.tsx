@@ -103,8 +103,13 @@ function rerouteEdges(cy: Core): void {
     positions.set(node.id(), node.position());
   });
 
-  cy.edges().forEach((edge) => {
-    edge.data("bend", edgeBend(edge.source().id(), edge.target().id(), positions));
+  cy.batch(() => {
+    cy.edges().forEach((edge) => {
+      const nextBend = edgeBend(edge.source().id(), edge.target().id(), positions);
+      if (edge.data("bend") !== nextBend) {
+        edge.data("bend", nextBend);
+      }
+    });
   });
 }
 
@@ -364,7 +369,7 @@ export default function GraphCanvas({
     const nodeIdSet = seenNodeIds;
     const posById = new Map<string, { x: number; y: number }>();
     for (const el of safeElements) {
-      if (el.group === "nodes" && el.position) {
+      if (el.group === "nodes" && el.position && el.data?.isCharacter) {
         posById.set(el.data.id as string, el.position as { x: number; y: number });
       }
     }
@@ -524,8 +529,10 @@ export default function GraphCanvas({
             opacity: 0.5,
             "line-color": "data(color)",
             "curve-style": "unbundled-bezier",
-            // Recomputed after every node drag so the curve follows the current
-            // layout and avoids character nodes moved into its path.
+            // Match the exact node-center quadratic bezier math in edgeBend(),
+            // and recompute whenever any node is dragged.
+            "edge-distances": "node-position",
+            "control-point-weights": 0.5,
             "control-point-distances": "data(bend)" as unknown as number,
             "target-arrow-shape": "triangle",
             "target-arrow-color": "data(color)",
