@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
 
@@ -55,11 +55,25 @@ interface AniListSearchResult {
 
 interface DraftItem {
   id: string;
+  mediaId: string;
   characterName: string;
   status: string;
   unresolvedNames: string[];
   reviewedAt: string | null;
   createdAt: string;
+  parsedJson?: {
+    descriptions?: unknown[];
+    relationships?: unknown[];
+    factions?: unknown[];
+    statuses?: unknown[];
+  };
+  media?: {
+    id: string;
+    title: string;
+    coverImage: string;
+    totalChapters: number;
+    type: string;
+  };
 }
 
 interface LiveRelationship {
@@ -136,9 +150,25 @@ export default function AdminPage() {
   const [isIngesting, setIsIngesting] = useState(false);
   const [ingestLogs, setIngestLogs] = useState<string[]>([]);
 
-  // Draft Review state
+  // Draft Review state (global queue by default, optional series filter)
   const [drafts, setDrafts] = useState<DraftItem[]>([]);
   const [loadingDrafts, setLoadingDrafts] = useState(false);
+  const [reviewStatusFilter, setReviewStatusFilter] = useState<string>("PENDING,UNRESOLVED");
+  const [reviewSearchQuery, setReviewSearchQuery] = useState("");
+  const [reviewSeriesId, setReviewSeriesId] = useState<string>("");
+  const [isReviewSearchOpen, setIsReviewSearchOpen] = useState(false);
+  const reviewSearchRef = useRef<HTMLDivElement>(null);
+  const [draftActionId, setDraftActionId] = useState<string | null>(null);
+  const [bulkState, setBulkState] = useState<{ running: boolean; message: string | null }>({
+    running: false,
+    message: null,
+  });
+  const [bulkConfirm, setBulkConfirm] = useState<"ai-approve" | "skip-all" | null>(null);
+
+  // Live Editor series search state
+  const [liveSeriesQuery, setLiveSeriesQuery] = useState("");
+  const [isLiveSearchOpen, setIsLiveSearchOpen] = useState(false);
+  const liveSearchRef = useRef<HTMLDivElement>(null);
 
   // Live Editor state
   const [relationships, setRelationships] = useState<LiveRelationship[]>([]);
@@ -462,17 +492,206 @@ export default function AdminPage() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Load drafts when review tab active
+  // Close search dropdowns on outside click / Escape
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (liveSearchRef.current && !liveSearchRef.current.contains(e.target as Node)) {
+        setIsLiveSearchOpen(false);
+      }
+      if (reviewSearchRef.current && !reviewSearchRef.current.contains(e.target as Node)) {
+        setIsReviewSearchOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsLiveSearchOpen(false);
+        setIsReviewSearchOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  const activeLiveMedia = useMemo(
+    () => mediaList.find((m) => m.id === selectedMediaId) ?? null,
+    [mediaList, selectedMediaId],
+  );
+
+  const liveSeriesSuggestions = useMemo(() => {
+    const q = liveSeriesQuery.trim().toLowerCase();
+    const list = q
+      ? mediaList.filter((m) => m.title.toLowerCase().includes(q))
+      : mediaList;
+    return list.slice(0, 12);
+  }, [mediaList, liveSeriesQuery]);
+
+  const reviewSeriesSuggestions = useMemo(() => {
+    const q = reviewSearchQuery.trim().toLowerCase();
+    const list = q
+      ? mediaList.filter((m) => m.title.toLowerCase().includes(q))
+      : mediaList;
+    return list.slice(0, 10);
+  }, [mediaList, reviewSearchQuery]);
+
+  const activeReviewMedia = useMemo(
+    () => (reviewSeriesId ? mediaList.find((m) => m.id === reviewSeriesId) ?? null : null),
+    [mediaList, reviewSeriesId],
+  );
+
+  // Load drafts globally when review tab active (no series pre-selection required)
   useEffect(() => {
     if (activeTab !== "review") return;
+    const controller = new AbortController();
     setLoadingDrafts(true);
-    const url = selectedMediaId ? `/api/admin/drafts?mediaId=${selectedMediaId}` : "/api/admin/drafts";
-    fetch(url)
+    const params = new URLSearchParams();
+    if (reviewStatusFilter) params.set("status", reviewStatusFilter);
+    if (reviewSeriesId) params.set("mediaId", reviewSeriesId);
+    if (!reviewSeriesId && reviewSearchQuery.trim()) params.set("q", reviewSearchQuery.trim());
+
+    const qs = params.toString();
+    fetch(`/api/admin/drafts${qs ? `?${qs}` : ""}`, { signal: controller.signal })
       .then((r) => r.json())
       .then((data) => setDrafts(Array.isArray(data) ? data : []))
-      .catch(console.error)
-      .finally(() => setLoadingDrafts(false));
-  }, [activeTab, selectedMediaId]);
+      .catch((err) => {
+        if (!(err instanceof DOMException && err.name === "AbortError")) {
+          console.error(err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingDrafts(false);
+      });
+    return () => controller.abort();
+  }, [activeTab, reviewStatusFilter, reviewSeriesId, reviewSearchQuery]);
+
+  const refreshDraftQueue = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (reviewStatusFilter) params.set("status", reviewStatusFilter);
+    if (reviewSeriesId) params.set("mediaId", reviewSeriesId);
+    if (!reviewSeriesId && reviewSearchQuery.trim()) params.set("q", reviewSearchQuery.trim());
+    const qs = params.toString();
+    try {
+      const res = await fetch(`/api/admin/drafts${qs ? `?${qs}` : ""}`);
+      if (res.ok) {
+        const data = await res.json();
+        setDrafts(Array.isArray(data) ? data : []);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }, [reviewStatusFilter, reviewSeriesId, reviewSearchQuery]);
+
+  // Quick approve: unresolved drafts auto-resolve through the same bulk AI
+  // pipeline (strict name re-match, discard what still fails) so the action
+  // always works without opening the Full Reviewer first.
+  const handleApproveDraftInline = useCallback(
+    async (d: DraftItem) => {
+      if (!confirm(`Approve lore untuk "${d.characterName}"${d.media?.title ? ` (${d.media.title})` : ""}?\n\nData langsung masuk ke graph live.`)) {
+        return;
+      }
+      setDraftActionId(d.id);
+      setBulkState((s) => ({ ...s, message: null }));
+      try {
+        if (d.unresolvedNames.length > 0 || d.status === "UNRESOLVED") {
+          const bulkRes = await fetch("/api/admin/drafts/bulk-review", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "approve", resolveUnresolved: true, statuses: [d.status], mediaId: d.mediaId, limit: 1 }),
+          });
+          const bulkData = await bulkRes.json().catch(() => ({}));
+          if (!bulkRes.ok) {
+            setBulkState({ running: false, message: `Approve gagal: ${bulkData.error ?? `HTTP ${bulkRes.status}`}` });
+            return;
+          }
+          setBulkState({
+            running: false,
+            message: `"${d.characterName}" di-approve (AI auto-resolve). Descriptions, statuses & relasi yang terselesaikan masuk ke graph.`,
+          });
+        } else {
+          const res = await fetch(`/api/admin/drafts/${d.id}/approve`, { method: "POST" });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setBulkState({ running: false, message: `Approve gagal: ${data.error ?? `HTTP ${res.status}`}` });
+            return;
+          }
+          setBulkState({ running: false, message: `"${d.characterName}" di-approve ke graph live.` });
+        }
+        await refreshDraftQueue();
+      } catch (err) {
+        setBulkState({ running: false, message: `Network error: ${err}` });
+      } finally {
+        setDraftActionId(null);
+      }
+    },
+    [refreshDraftQueue],
+  );
+
+  const handleSkipDraftInline = useCallback(
+    async (d: DraftItem) => {
+      setDraftActionId(d.id);
+      setBulkState((s) => ({ ...s, message: null }));
+      try {
+        const res = await fetch(`/api/admin/drafts/${d.id}/reject`, { method: "POST" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setBulkState({ running: false, message: `Skip gagal: ${data.error ?? `HTTP ${res.status}`}` });
+          return;
+        }
+        setBulkState({ running: false, message: `"${d.characterName}" dilewati (REJECTED).` });
+        await refreshDraftQueue();
+      } catch (err) {
+        setBulkState({ running: false, message: `Network error: ${err}` });
+      } finally {
+        setDraftActionId(null);
+      }
+    },
+    [refreshDraftQueue],
+  );
+
+  const handleBulkReview = useCallback(
+    async (mode: "ai-approve" | "skip-all") => {
+      const scope = reviewSeriesId ? `series "${activeReviewMedia?.title ?? reviewSeriesId}"` : "SEMUA series";
+      const promptText =
+        mode === "ai-approve"
+          ? `Approve SEMUA draft (${drafts.length}) pada ${scope} dengan FULL CONTROL ke AI?\n\n- PENDING → langsung approve ke graph live.\n- UNRESOLVED → AI mencoba mapping ulang nama; yang tetap gagal dibuang dari draft, sisanya di-approve.\n\nLanjutkan?`
+          : `Skip SEMUA draft (${drafts.length}) pada ${scope}?\n\nSemua draft aktif akan ditandai REJECTED dan keluar dari antrian tanpa menulis apapun ke graph. Lanjutkan?`;
+      if (!confirm(promptText)) {
+        setBulkConfirm(null);
+        return;
+      }
+      setBulkConfirm(null);
+      setBulkState({ running: true, message: null });
+      try {
+        const res = await fetch("/api/admin/drafts/bulk-review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: mode === "ai-approve" ? "approve" : "reject",
+            resolveUnresolved: mode === "ai-approve",
+            statuses: reviewStatusFilter ? reviewStatusFilter.split(",").filter(Boolean) : ["PENDING", "UNRESOLVED"],
+            ...(reviewSeriesId ? { mediaId: reviewSeriesId } : {}),
+            limit: 500,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setBulkState({ running: false, message: `Bulk review gagal: ${data.error ?? `HTTP ${res.status}`}` });
+        } else {
+          setBulkState({
+            running: false,
+            message: `Bulk selesai: ${data.approved ?? 0} approved (${data.autoResolved ?? 0} AI auto-resolve), ${data.rejected ?? 0} skipped, ${data.failed?.length ?? 0} gagal dari ${data.matched ?? 0} draft.`,
+          });
+        }
+        await refreshDraftQueue();
+      } catch (err) {
+        setBulkState({ running: false, message: `Network error: ${err}` });
+      }
+    },
+    [reviewSeriesId, activeReviewMedia, drafts.length, reviewStatusFilter, refreshDraftQueue],
+  );
 
   // Load live relationships & characters
   useEffect(() => {
@@ -891,35 +1110,136 @@ export default function AdminPage() {
 
       {/* Main content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-        {/* Media Series Selector (for live editor and review tabs) */}
-        {(activeTab === "live" || activeTab === "review") && (
-          <div className="mb-6 p-4 rounded-2xl bg-white/[0.03] ring-1 ring-white/10 flex items-center justify-between flex-wrap gap-4">
-            <div className="flex items-center gap-3">
-              <label className="text-sm font-semibold text-slate-300">Active Media Series:</label>
-              <select
-                value={selectedMediaId}
-                onChange={(e) => setSelectedMediaId(e.target.value)}
-                className="bg-black/30 border border-white/10 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-[#818cf8]"
-              >
-                {mediaList.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.title} ({m.totalChapters} Ch.)
-                  </option>
-                ))}
-              </select>
+        {/* Media Series Selector (Live Relations Editor — home-style search bar) */}
+        {activeTab === "live" && (
+          <div className="mb-6 p-4 rounded-2xl bg-white/[0.03] ring-1 ring-white/10 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Active Series:
+                </span>
+                {activeLiveMedia ? (
+                  <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/15 text-[#c7d2fe] ring-1 ring-indigo-500/35 text-xs font-semibold">
+                    <span className="truncate max-w-[260px]">{activeLiveMedia.title}</span>
+                    <span className="text-indigo-300/80 font-mono">
+                      {activeLiveMedia.totalChapters} Ch.
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-xs text-slate-500">Pilih series lewat kolom pencarian di bawah</span>
+                )}
+              </div>
+
+              {selectedMediaId && (
+                <Link
+                  href={`/media/${selectedMediaId}`}
+                  className="text-xs text-[#7dd3fc] hover:text-sky-200 transition-colors inline-flex items-center gap-1"
+                >
+                  Open Live Graph Page
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M7 17 17 7M9 7h8v8" />
+                  </svg>
+                </Link>
+              )}
             </div>
 
-            {selectedMediaId && (
-              <Link
-                href={`/media/${selectedMediaId}`}
-                className="text-xs text-[#7dd3fc] hover:text-[#7dd3fc] transition-colors inline-flex items-center gap-1"
+            <div ref={liveSearchRef} className="relative w-full">
+              <div
+                className={`relative flex items-center w-full h-12 px-4 rounded-2xl bg-[#0f172a]/95 backdrop-blur-xl border-2 transition-all duration-200 shadow-lg ${
+                  isLiveSearchOpen
+                    ? "border-indigo-400 ring-4 ring-indigo-500/20 shadow-indigo-950/50"
+                    : "border-indigo-500/40 hover:border-indigo-400/80 ring-1 ring-white/10 shadow-black/40"
+                }`}
               >
-                Open Live Graph Page
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M7 17 17 7M9 7h8v8" />
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-5 h-5 text-indigo-400 shrink-0 mr-3 pointer-events-none" aria-hidden>
+                  <circle cx="9" cy="9" r="6" />
+                  <path d="m14 14 3.5 3.5" strokeLinecap="round" />
                 </svg>
-              </Link>
-            )}
+                <input
+                  type="text"
+                  value={liveSeriesQuery}
+                  onChange={(e) => {
+                    setLiveSeriesQuery(e.target.value);
+                    setIsLiveSearchOpen(true);
+                  }}
+                  onFocus={() => setIsLiveSearchOpen(true)}
+                  placeholder={
+                    activeLiveMedia
+                      ? `Ganti series (saat ini: ${activeLiveMedia.title})...`
+                      : "Cari judul manga/manhwa untuk edit relasi..."
+                  }
+                  className="w-full bg-transparent text-sm text-white placeholder-slate-400 focus:outline-none font-medium"
+                />
+                {liveSeriesQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setLiveSeriesQuery("")}
+                    className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+                    aria-label="Clear series search"
+                  >
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4">
+                      <path d="M5 5l10 10M15 5L5 15" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+
+              {isLiveSearchOpen && (
+                <div className="absolute top-full left-0 right-0 mt-2 p-2 bg-[#0d1424]/98 backdrop-blur-2xl rounded-2xl border-2 border-indigo-500/30 ring-1 ring-white/10 shadow-2xl shadow-black/80 z-50 max-h-80 overflow-y-auto divide-y divide-white/5">
+                  {liveSeriesSuggestions.length === 0 ? (
+                    <div className="p-5 text-center text-xs text-slate-400">
+                      Tidak ada series yang cocok dengan &ldquo;{liveSeriesQuery}&rdquo;.
+                    </div>
+                  ) : (
+                    liveSeriesSuggestions.map((m) => {
+                      const isCurrent = m.id === selectedMediaId;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedMediaId(m.id);
+                            setLiveSeriesQuery("");
+                            setIsLiveSearchOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center gap-3 transition-colors cursor-pointer ${
+                            isCurrent
+                              ? "bg-indigo-500/20 text-white"
+                              : "hover:bg-white/[0.06] text-slate-200"
+                          }`}
+                        >
+                          {m.coverImage ? (
+                            <Image
+                              src={m.coverImage}
+                              alt={m.title}
+                              width={32}
+                              height={44}
+                              unoptimized
+                              className="w-8 h-11 object-cover rounded-lg bg-black/40 shrink-0 ring-1 ring-white/10"
+                            />
+                          ) : (
+                            <div className="w-8 h-11 rounded-lg bg-black/40 shrink-0 ring-1 ring-white/10" />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-semibold truncate">{m.title}</div>
+                            <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                              <span>{m.type || "MANHWA"}</span>
+                              <span aria-hidden>·</span>
+                              <span className="font-mono">{m.totalChapters} Ch.</span>
+                            </div>
+                          </div>
+                          {isCurrent && (
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/30 text-indigo-200">
+                              Active
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1483,52 +1803,279 @@ export default function AdminPage() {
         {/* TAB 4: DRAFT REVIEWS */}
         {activeTab === "review" && (
           <div className="space-y-6">
-            <div>
-              <h2 className="text-lg font-bold text-white">Draft Reviews &amp; Name Resolution</h2>
-              <p className="text-xs text-slate-400">
-                Manage ingestion drafts generated by Gemini before promoting them to active tables.
-              </p>
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div>
+                <h2 className="text-lg font-bold text-white">Draft Reviews &amp; Name Resolution</h2>
+                <p className="text-xs text-slate-400">
+                  Global ingestion review queue across all series. Filter by series or character below.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-3 py-1 rounded-full text-xs font-mono font-semibold bg-white/5 ring-1 ring-white/10 text-slate-300">
+                  {drafts.length} Draft{drafts.length === 1 ? "" : "s"}
+                </span>
+                <button
+                  type="button"
+                  disabled={bulkState.running || loadingDrafts || drafts.length === 0}
+                  onClick={() => setBulkConfirm("ai-approve")}
+                  className="px-3.5 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-500/30 text-xs font-semibold transition-colors disabled:opacity-40 disabled:hover:bg-emerald-500/15 cursor-pointer"
+                >
+                  {bulkState.running ? "Processing..." : "AI Approve All"}
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkState.running || loadingDrafts || drafts.length === 0}
+                  onClick={() => setBulkConfirm("skip-all")}
+                  className="px-3.5 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 ring-1 ring-rose-500/30 text-xs font-semibold transition-colors disabled:opacity-40 disabled:hover:bg-rose-500/15 cursor-pointer"
+                >
+                  Skip All
+                </button>
+                <Link
+                  href={`${adminBasePath()}/review`}
+                  className="px-3.5 py-1.5 rounded-full bg-[#818cf8]/15 hover:bg-[#818cf8]/25 text-[#a5b4fc] ring-1 ring-[#818cf8]/30 text-xs font-semibold transition-colors"
+                >
+                  Open Full Reviewer ↗
+                </Link>
+              </div>
             </div>
+
+            {/* Home-style search bar + status chips */}
+            <div className="space-y-3">
+              <div ref={reviewSearchRef} className="relative w-full">
+                <div
+                  className={`relative flex items-center w-full h-12 px-4 rounded-2xl bg-[#0f172a]/95 backdrop-blur-xl border-2 transition-all duration-200 shadow-lg ${
+                    isReviewSearchOpen
+                      ? "border-indigo-400 ring-4 ring-indigo-500/20 shadow-indigo-950/50"
+                      : "border-indigo-500/40 hover:border-indigo-400/80 ring-1 ring-white/10 shadow-black/40"
+                  }`}
+                >
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-5 h-5 text-indigo-400 shrink-0 mr-3 pointer-events-none" aria-hidden>
+                    <circle cx="9" cy="9" r="6" />
+                    <path d="m14 14 3.5 3.5" strokeLinecap="round" />
+                  </svg>
+                  <input
+                    type="text"
+                    value={reviewSearchQuery}
+                    onChange={(e) => {
+                      setReviewSearchQuery(e.target.value);
+                      if (reviewSeriesId) setReviewSeriesId("");
+                      setIsReviewSearchOpen(true);
+                    }}
+                    onFocus={() => setIsReviewSearchOpen(true)}
+                    placeholder="Cari judul series atau nama karakter di antrian draft..."
+                    className="w-full bg-transparent text-sm text-white placeholder-slate-400 focus:outline-none font-medium"
+                  />
+                  {(reviewSearchQuery || reviewSeriesId) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReviewSearchQuery("");
+                        setReviewSeriesId("");
+                      }}
+                      className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+                      aria-label="Clear draft search"
+                    >
+                      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2} className="w-4 h-4">
+                        <path d="M5 5l10 10M15 5L5 15" strokeLinecap="round" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+
+                {isReviewSearchOpen && reviewSearchQuery.trim() && (
+                  <div className="absolute top-full left-0 right-0 mt-2 p-2 bg-[#0d1424]/98 backdrop-blur-2xl rounded-2xl border-2 border-indigo-500/30 ring-1 ring-white/10 shadow-2xl shadow-black/80 z-50 max-h-72 overflow-y-auto divide-y divide-white/5">
+                    <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Filter berdasarkan series
+                    </div>
+                    {reviewSeriesSuggestions.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-400">
+                        Tidak ada judul series yang cocok; menampilkan hasil pencarian nama karakter.
+                      </div>
+                    ) : (
+                      reviewSeriesSuggestions.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setReviewSeriesId(m.id);
+                            setReviewSearchQuery(m.title);
+                            setIsReviewSearchOpen(false);
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl flex items-center gap-3 hover:bg-white/[0.06] text-slate-200 transition-colors cursor-pointer"
+                        >
+                          {m.coverImage ? (
+                            <Image
+                              src={m.coverImage}
+                              alt={m.title}
+                              width={28}
+                              height={40}
+                              unoptimized
+                              className="w-7 h-10 object-cover rounded bg-black/40 shrink-0 ring-1 ring-white/10"
+                            />
+                          ) : (
+                            <div className="w-7 h-10 rounded bg-black/40 shrink-0 ring-1 ring-white/10" />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-semibold truncate">{m.title}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {m.type || "MANHWA"} · {m.totalChapters} Ch.
+                            </div>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between flex-wrap gap-3">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {[
+                    { value: "PENDING,UNRESOLVED", label: "Pending & Unresolved" },
+                    { value: "PENDING", label: "Pending" },
+                    { value: "UNRESOLVED", label: "Unresolved" },
+                    { value: "APPROVED", label: "Approved" },
+                    { value: "REJECTED", label: "Rejected" },
+                    { value: "", label: "All Status" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => setReviewStatusFilter(opt.value)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                        reviewStatusFilter === opt.value
+                          ? "bg-indigo-500/20 text-[#a5b4fc] ring-1 ring-indigo-500/40"
+                          : "bg-white/5 text-slate-400 ring-1 ring-white/10 hover:bg-white/10 hover:text-slate-200"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {activeReviewMedia && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewSeriesId("");
+                      setReviewSearchQuery("");
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30 text-xs font-semibold hover:bg-sky-500/25 cursor-pointer"
+                  >
+                    <span>Series: {activeReviewMedia.title}</span>
+                    <span aria-hidden>×</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {bulkState.message && (
+              <div className="rounded-xl px-4 py-3 text-xs font-medium bg-indigo-500/10 text-indigo-200 ring-1 ring-indigo-500/30">
+                {bulkState.message}
+              </div>
+            )}
 
             {loadingDrafts ? (
               <div className="p-8 text-center text-xs text-slate-400">Loading drafts...</div>
             ) : drafts.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">No pending drafts found for this media.</div>
-            ) : (
-              <div className="space-y-3">
-                {drafts.map((d) => (
-                  <div
-                    key={d.id}
-                    className="p-4 rounded-xl bg-white/[0.03] ring-1 ring-white/10 flex items-center justify-between"
-                  >
-                    <div>
-                      <div className="font-bold text-white text-sm">{d.characterName}</div>
-                      <div className="text-xs text-slate-400 mt-0.5">
-                        Status:{" "}
-                        <span
-                          className={`font-semibold ${
-                            d.status === "APPROVED"
-                              ? "text-emerald-300"
-                              : d.status === "UNRESOLVED"
-                              ? "text-amber-300"
-                              : "text-[#7dd3fc]"
-                          }`}
-                        >
-                          {d.status}
-                        </span>{" "}
-                        • Unresolved names: {d.unresolvedNames.length}
-                      </div>
-                    </div>
-
-                    <Link
-                      href={`${adminBasePath()}/review`}
-                      className="px-3 py-1.5 bg-[#818cf8]/15 hover:bg-[#818cf8]/25 text-[#818cf8] border border-[#818cf8]/30 rounded text-xs font-semibold transition-colors"
-                    >
-                      Open Full Reviewer ↗
-                    </Link>
-                  </div>
-                ))}
+              <div className="p-8 text-center text-xs text-slate-500 rounded-xl bg-white/[0.02] ring-1 ring-white/10">
+                No drafts match the current filter.
               </div>
+            ) : (
+              <ul className="rounded-xl bg-white/[0.02] ring-1 ring-white/10 divide-y divide-white/5 overflow-hidden">
+                {drafts.map((d) => {
+                  const busy = draftActionId === d.id || bulkState.running;
+                  const statusStyle =
+                    d.status === "APPROVED"
+                      ? "bg-emerald-500/10 text-emerald-300 ring-emerald-500/30"
+                      : d.status === "UNRESOLVED"
+                      ? "bg-amber-500/10 text-amber-300 ring-amber-500/30"
+                      : d.status === "REJECTED"
+                      ? "bg-rose-500/10 text-rose-300 ring-rose-500/30"
+                      : "bg-sky-500/10 text-sky-300 ring-sky-500/30";
+                  return (
+                    <li
+                      key={d.id}
+                      className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.04] transition-colors"
+                    >
+                      {d.media?.coverImage ? (
+                        <Image
+                          src={d.media.coverImage}
+                          alt={d.media.title}
+                          width={36}
+                          height={52}
+                          unoptimized
+                          className="w-9 h-[52px] object-cover rounded-lg bg-black/30 shrink-0 ring-1 ring-white/10"
+                        />
+                      ) : (
+                        <div className="w-9 h-[52px] rounded-lg bg-black/30 shrink-0 ring-1 ring-white/10" />
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-white text-sm truncate">{d.characterName}</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ring-1 ${statusStyle}`}>
+                            {d.status}
+                          </span>
+                          {d.media?.title && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReviewSeriesId(d.mediaId);
+                                setReviewSearchQuery(d.media?.title ?? "");
+                              }}
+                              className="px-2 py-0.5 rounded-full bg-white/5 hover:bg-white/10 text-[11px] font-medium text-slate-300 ring-1 ring-white/10 truncate max-w-[220px] cursor-pointer"
+                            >
+                              {d.media.title}
+                            </button>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
+                          {d.parsedJson && (
+                            <span>
+                              {d.parsedJson.descriptions?.length ?? 0} desc · {d.parsedJson.relationships?.length ?? 0} rel · {d.parsedJson.factions?.length ?? 0} faksi
+                            </span>
+                          )}
+                          {d.unresolvedNames.length > 0 && (
+                            <>
+                              <span aria-hidden>•</span>
+                              <span className="text-amber-400/90">
+                                {d.unresolvedNames.length} unresolved: {d.unresolvedNames.slice(0, 3).join(", ")}
+                                {d.unresolvedNames.length > 3 ? ` +${d.unresolvedNames.length - 3}` : ""}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleApproveDraftInline(d)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-500/30 text-[11px] font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleSkipDraftInline(d)}
+                          className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 ring-1 ring-white/10 text-[11px] font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+                        >
+                          Skip
+                        </button>
+                        <Link
+                          href={`${adminBasePath()}/review?draftId=${encodeURIComponent(d.id)}`}
+                          className="px-2.5 py-1 rounded-lg bg-[#818cf8]/15 hover:bg-[#818cf8]/25 text-[#a5b4fc] ring-1 ring-[#818cf8]/30 text-[11px] font-semibold transition-colors"
+                        >
+                          Review ↗
+                        </Link>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
         )}
@@ -1626,6 +2173,63 @@ export default function AdminPage() {
           </div>
         )}
       </main>
+
+      {bulkConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setBulkConfirm(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-[#0d1424] ring-1 ring-white/10 border-2 border-indigo-500/30 shadow-2xl shadow-black/80 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-bold text-white">
+              {bulkConfirm === "ai-approve" ? "AI Approve semua draft?" : "Skip semua draft?"}
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-400">
+              {bulkConfirm === "ai-approve" ? (
+                <>
+                  AI diberi full control atas {drafts.length} draft pada{" "}
+                  {reviewSeriesId ? `series "${activeReviewMedia?.title ?? reviewSeriesId}"` : "semua series"}:
+                  draft <span className="text-sky-300 font-semibold">PENDING</span> langsung di-approve ke graph
+                  live, sedangkan{" "}
+                  <span className="text-amber-300 font-semibold">UNRESOLVED</span> dicoba mapping ulang namanya
+                  secara otomatis — nama yang tetap gagal dibuang dari draft, sisanya tetap di-approve.
+                </>
+              ) : (
+                <>
+                  Semua {drafts.length} draft pada{" "}
+                  {reviewSeriesId ? `series "${activeReviewMedia?.title ?? reviewSeriesId}"` : "semua series"}{" "}
+                  akan ditandai <span className="text-rose-300 font-semibold">REJECTED</span> dan keluar dari
+                  antrian tanpa menulis apapun ke graph live.
+                </>
+              )}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setBulkConfirm(null)}
+                className="px-4 py-2 rounded-full bg-white/5 hover:bg-white/10 text-slate-300 ring-1 ring-white/10 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBulkReview(bulkConfirm)}
+                className={`px-4 py-2 rounded-full text-xs font-semibold ring-1 transition-colors cursor-pointer ${
+                  bulkConfirm === "ai-approve"
+                    ? "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 ring-emerald-500/40"
+                    : "bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 ring-rose-500/40"
+                }`}
+              >
+                {bulkConfirm === "ai-approve" ? "Ya, AI Approve All" : "Ya, Skip All"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

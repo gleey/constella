@@ -11,6 +11,12 @@ interface Draft {
   parsedJson: ParsedCharacter;
   reviewedAt: string | null;
   createdAt: string;
+  media?: {
+    id: string;
+    title: string;
+    type?: string;
+    totalChapters?: number;
+  };
 }
 
 interface ParsedCharacter {
@@ -34,6 +40,17 @@ export default function ReviewPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [bulkRunning, setBulkRunning] = useState(false);
+
+  const selectDraft = useCallback(async (draft: Draft) => {
+    setSelected(draft);
+    setEditedJson(draft.parsedJson);
+    setMessage("");
+    // Load characters for name resolution
+    const res = await fetch(`/api/admin/characters?mediaId=${draft.mediaId}`);
+    if (res.ok) setCharacters(await res.json());
+  }, []);
 
   const loadDrafts = useCallback(async () => {
     const params = filterStatus ? `?status=${filterStatus}` : "";
@@ -50,6 +67,8 @@ export default function ReviewPage() {
   useEffect(() => {
     let active = true;
     const params = filterStatus ? `?status=${filterStatus}` : "";
+    const targetDraftId =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("draftId") : null;
     fetch(`/api/admin/drafts${params}`)
       .then(async (res) => {
         if (!active) return;
@@ -59,7 +78,14 @@ export default function ReviewPage() {
           return;
         }
         const data = await res.json();
-        if (active) setDrafts(Array.isArray(data) ? data : []);
+        const list: Draft[] = Array.isArray(data) ? data : [];
+        if (active) {
+          setDrafts(list);
+          if (targetDraftId) {
+            const found = list.find((d) => d.id === targetDraftId);
+            if (found) selectDraft(found);
+          }
+        }
       })
       .catch(() => {
         if (active) setMessage("Gagal memuat draft.");
@@ -67,16 +93,7 @@ export default function ReviewPage() {
     return () => {
       active = false;
     };
-  }, [filterStatus]);
-
-  async function selectDraft(draft: Draft) {
-    setSelected(draft);
-    setEditedJson(draft.parsedJson);
-    setMessage("");
-    // Load characters for name resolution
-    const res = await fetch(`/api/admin/characters?mediaId=${draft.mediaId}`);
-    if (res.ok) setCharacters(await res.json());
-  }
+  }, [filterStatus, selectDraft]);
 
   async function saveParsedJson() {
     if (!selected || !editedJson) return;
@@ -163,6 +180,67 @@ export default function ReviewPage() {
     setSaving(false);
   }
 
+  async function handleDiscardAllUnresolved() {
+    if (!selected || selected.unresolvedNames.length === 0) return;
+    if (!confirm(`Discard ${selected.unresolvedNames.length} unresolved name(s)?\n\nRelasi/faksi yang merujuk ke nama-nama ini akan dibuang dari draft, lalu draft bisa langsung di-approve.`)) {
+      return;
+    }
+    setSaving(true);
+    const res = await fetch(`/api/admin/drafts/${selected.id}/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        resolutions: selected.unresolvedNames.map((name) => ({ name, action: "discard" })),
+      }),
+    });
+    if (res.ok) {
+      const updated = await res.json();
+      setSelected(updated);
+      setEditedJson(updated.parsedJson);
+      setMessage("All unresolved names discarded. Draft siap di-approve.");
+      loadDrafts();
+    } else {
+      const data = await res.json();
+      setMessage(`Error: ${data.error}`);
+    }
+    setSaving(false);
+  }
+
+  async function handleBulk(mode: "ai-approve" | "skip-all") {
+    const promptText =
+      mode === "ai-approve"
+        ? `Approve SEMUA draft yang sedang tampil di list (${filteredDrafts.length}) dengan FULL CONTROL ke AI?\n\n- PENDING → langsung approve.\n- UNRESOLVED → AI mencoba mapping ulang nama; yang tetap gagal dibuang, sisanya di-approve.\n\nLanjutkan?`
+        : `Skip SEMUA draft yang sedang tampil di list (${filteredDrafts.length})?\n\nSemua akan ditandai REJECTED tanpa menulis ke graph. Lanjutkan?`;
+    if (!confirm(promptText)) return;
+    setBulkRunning(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/admin/drafts/bulk-review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: mode === "ai-approve" ? "approve" : "reject",
+          resolveUnresolved: mode === "ai-approve",
+          statuses: filterStatus ? [filterStatus] : ["PENDING", "UNRESOLVED"],
+          limit: 500,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMessage(`Error: ${data.error ?? `HTTP ${res.status}`}`);
+      } else {
+        setMessage(
+          `Bulk selesai: ${data.approved ?? 0} approved (${data.autoResolved ?? 0} AI auto-resolve), ${data.rejected ?? 0} skipped, ${data.failed?.length ?? 0} gagal dari ${data.matched ?? 0} draft.`,
+        );
+        setSelected(null);
+      }
+      loadDrafts();
+    } catch (err) {
+      setMessage(`Error: ${err}`);
+    }
+    setBulkRunning(false);
+  }
+
   // --- Edit helpers ---
   function updateField<K extends keyof ParsedCharacter>(
     section: K,
@@ -176,82 +254,178 @@ export default function ReviewPage() {
     setEditedJson({ ...editedJson, [section]: arr });
   }
 
+  const filteredDrafts = drafts.filter((d) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      d.characterName.toLowerCase().includes(q) ||
+      (d.media?.title ?? "").toLowerCase().includes(q)
+    );
+  });
+  const pendingDraftCount = filteredDrafts.filter((d) => !d.reviewedAt && d.status !== "APPROVED" && d.status !== "REJECTED").length;
+
+  const statusChipStyle = (s: string) =>
+    s === "APPROVED"
+      ? "bg-emerald-500/10 text-emerald-300 ring-emerald-500/30"
+      : s === "UNRESOLVED"
+      ? "bg-amber-500/10 text-amber-300 ring-amber-500/30"
+      : s === "REJECTED"
+      ? "bg-rose-500/10 text-rose-300 ring-rose-500/30"
+      : "bg-sky-500/10 text-sky-300 ring-sky-500/30";
+
   return (
-    <div className="max-w-6xl mx-auto p-6">
-      <h1 className="text-2xl font-bold mb-6">Review Drafts</h1>
+    <div className="max-w-7xl mx-auto p-6 text-slate-200">
+      <div className="flex items-start justify-between gap-4 flex-wrap mb-6">
+        <div>
+          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
+            <a
+              href={typeof window !== "undefined" ? `/${window.location.pathname.split("/").filter(Boolean)[0] || "admin"}` : "/admin"}
+              className="hover:text-white transition-colors"
+            >
+              ← Admin Dashboard
+            </a>
+          </div>
+          <h1 className="text-2xl font-bold text-white">Review Drafts</h1>
+          <p className="text-xs text-slate-400 mt-1">
+            {filteredDrafts.length} draft{filteredDrafts.length === 1 ? "" : "s"} tampil
+            {filterStatus ? ` · status ${filterStatus}` : " · semua status"}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={bulkRunning || pendingDraftCount === 0}
+            onClick={() => handleBulk("ai-approve")}
+            className="px-3.5 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-500/30 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+          >
+            {bulkRunning ? "Processing..." : `AI Approve All (${pendingDraftCount})`}
+          </button>
+          <button
+            type="button"
+            disabled={bulkRunning || pendingDraftCount === 0}
+            onClick={() => handleBulk("skip-all")}
+            className="px-3.5 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 ring-1 ring-rose-500/30 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+          >
+            Skip All
+          </button>
+        </div>
+      </div>
 
       {message && (
-        <div className={`p-3 mb-4 rounded border ${message.startsWith("Error") ? "bg-red-900/50 border-red-700 text-red-300" : "bg-green-900/50 border-green-700 text-green-300"}`}>
+        <div className={`p-3 mb-4 rounded-xl ring-1 text-xs font-medium ${message.startsWith("Error") ? "bg-rose-500/10 ring-rose-500/30 text-rose-300" : "bg-emerald-500/10 ring-emerald-500/30 text-emerald-300"}`}>
           {message}
         </div>
       )}
 
       <div className="flex gap-6">
         {/* Draft list */}
-        <div className="w-72 shrink-0">
-          <div className="mb-3">
-            <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
-              className="w-full border rounded px-2 py-1 bg-gray-900 text-white border-gray-700 text-sm"
-            >
-              <option value="">All</option>
-              <option value="PENDING">Pending</option>
-              <option value="UNRESOLVED">Unresolved</option>
-              <option value="APPROVED">Approved</option>
-              <option value="REJECTED">Rejected</option>
-            </select>
+        <div className="w-80 shrink-0">
+          <div className="mb-3 space-y-2">
+            <div className="relative flex items-center h-10 px-3.5 rounded-xl bg-[#0f172a]/95 border border-indigo-500/40 ring-1 ring-white/10">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-4 h-4 text-indigo-400 shrink-0 mr-2.5 pointer-events-none" aria-hidden>
+                <circle cx="9" cy="9" r="6" />
+                <path d="m14 14 3.5 3.5" strokeLinecap="round" />
+              </svg>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter series / karakter..."
+                className="w-full bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { value: "", label: "All" },
+                { value: "PENDING", label: "Pending" },
+                { value: "UNRESOLVED", label: "Unresolved" },
+                { value: "APPROVED", label: "Approved" },
+                { value: "REJECTED", label: "Rejected" },
+              ].map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => setFilterStatus(opt.value)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                    filterStatus === opt.value
+                      ? "bg-indigo-500/20 text-[#a5b4fc] ring-1 ring-indigo-500/40"
+                      : "bg-white/5 text-slate-400 ring-1 ring-white/10 hover:bg-white/10 hover:text-slate-200"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="space-y-1">
-            {drafts.map((d) => (
-              <button
-                key={d.id}
-                onClick={() => selectDraft(d)}
-                className={`w-full text-left p-2 rounded text-sm border ${
-                  selected?.id === d.id ? "border-blue-500 bg-blue-900/30" : "border-gray-700 hover:bg-gray-800"
-                }`}
-              >
-                <div className="font-medium truncate">{d.characterName}</div>
-                <div className={`text-xs ${
-                  d.status === "PENDING" ? "text-green-400" :
-                  d.status === "UNRESOLVED" ? "text-yellow-400" :
-                  d.status === "APPROVED" ? "text-blue-400" :
-                  "text-red-400"
-                }`}>
-                  {d.status}
-                  {d.unresolvedNames.length > 0 && ` (${d.unresolvedNames.length} unresolved)`}
-                </div>
-              </button>
+          <ul className="rounded-xl bg-white/[0.02] ring-1 ring-white/10 divide-y divide-white/5 overflow-hidden max-h-[70vh] overflow-y-auto">
+            {filteredDrafts.map((d) => (
+              <li key={d.id}>
+                <button
+                  type="button"
+                  onClick={() => selectDraft(d)}
+                  className={`w-full text-left px-3.5 py-2.5 transition-colors cursor-pointer ${
+                    selected?.id === d.id ? "bg-indigo-500/15" : "hover:bg-white/[0.04]"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-sm text-white truncate flex-1">{d.characterName}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ring-1 shrink-0 ${statusChipStyle(d.status)}`}>
+                      {d.status}
+                    </span>
+                  </div>
+                  {d.media?.title && (
+                    <div className="text-[11px] text-slate-400 truncate mt-0.5">{d.media.title}</div>
+                  )}
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    {d.parsedJson?.descriptions?.length ?? 0} desc · {d.parsedJson?.relationships?.length ?? 0} rel
+                    {d.unresolvedNames.length > 0 && (
+                      <span className="text-amber-400/90"> · {d.unresolvedNames.length} unresolved</span>
+                    )}
+                  </div>
+                </button>
+              </li>
             ))}
-            {drafts.length === 0 && <p className="text-gray-500 text-sm">No drafts</p>}
-          </div>
+            {filteredDrafts.length === 0 && (
+              <li className="p-6 text-center text-xs text-slate-500">Tidak ada draft yang cocok.</li>
+            )}
+          </ul>
         </div>
 
         {/* Detail panel */}
         {selected && editedJson && (
           <div className="flex-1 space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-semibold">{selected.characterName}</h2>
-              <div className="flex gap-2">
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div className="min-w-0">
+                <h2 className="text-xl font-bold text-white">{selected.characterName}</h2>
+                {selected.media?.title && (
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {selected.media.title} · {selected.media.type ?? "MANGA"} · {selected.media.totalChapters} ch
+                  </p>
+                )}
+              </div>
+              <div className="flex gap-2 flex-wrap">
                 <button
+                  type="button"
                   onClick={saveParsedJson}
                   disabled={saving || !!selected.reviewedAt}
-                  className="px-3 py-1 bg-gray-600 text-white rounded text-sm hover:bg-gray-500 disabled:opacity-50"
+                  className="px-3.5 py-1.5 rounded-full bg-white/5 hover:bg-white/10 text-slate-200 ring-1 ring-white/10 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
                 >
                   Save Edits
                 </button>
                 <button
+                  type="button"
                   onClick={handleApprove}
                   disabled={saving || !!selected.reviewedAt || selected.unresolvedNames.length > 0}
-                  className="px-3 py-1 bg-green-600 text-white rounded text-sm hover:bg-green-700 disabled:opacity-50"
-                  title={selected.unresolvedNames.length > 0 ? "Resolve all names first" : ""}
+                  className="px-3.5 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-500/30 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+                  title={selected.unresolvedNames.length > 0 ? "Resolve semua nama dulu (atau Discard All)" : ""}
                 >
                   Approve
                 </button>
                 <button
+                  type="button"
                   onClick={handleReject}
                   disabled={saving || !!selected.reviewedAt}
-                  className="px-3 py-1 bg-red-600 text-white rounded text-sm hover:bg-red-700 disabled:opacity-50"
+                  className="px-3.5 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 ring-1 ring-rose-500/30 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
                 >
                   Reject
                 </button>
@@ -260,18 +434,39 @@ export default function ReviewPage() {
 
             {/* Unresolved Names */}
             {selected.unresolvedNames.length > 0 && (
-              <div className="p-4 bg-yellow-900/30 border border-yellow-700 rounded">
-                <h3 className="font-semibold text-yellow-300 mb-2">Unresolved Names</h3>
+              <div className="p-4 rounded-xl bg-amber-500/10 ring-1 ring-amber-500/30 space-y-3">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <h3 className="font-semibold text-amber-300 text-sm">
+                    Unresolved Names ({selected.unresolvedNames.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleDiscardAllUnresolved}
+                    disabled={saving || !!selected.reviewedAt}
+                    className="px-3 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 ring-1 ring-amber-500/40 text-[11px] font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+                  >
+                    Discard All ({selected.unresolvedNames.length})
+                  </button>
+                </div>
                 {selected.unresolvedNames.map((name) => (
-                  <div key={name} className="flex items-center gap-2 mb-2">
-                    <span className="font-mono text-sm">{name}</span>
+                  <div key={name} className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      title="Klik untuk discard nama ini"
+                      onClick={() => handleResolve(name, "discard")}
+                      disabled={saving || !!selected.reviewedAt}
+                      className="group inline-flex items-center gap-1.5 font-mono text-xs px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40 hover:bg-rose-500/20 hover:text-rose-200 hover:ring-rose-500/40 transition-colors disabled:opacity-40 cursor-pointer"
+                    >
+                      {name}
+                      <span className="text-amber-400/60 group-hover:text-rose-300" aria-hidden>×</span>
+                    </button>
                     <select
                       onChange={(e) => {
                         if (e.target.value === "__create__") handleResolve(name, "create");
                         else if (e.target.value === "__discard__") handleResolve(name, "discard");
                         else if (e.target.value) handleResolve(name, "map", e.target.value);
                       }}
-                      className="border rounded px-2 py-1 bg-gray-900 text-white border-gray-700 text-sm"
+                      className="border rounded-lg px-2 py-1 bg-gray-900 text-white border-gray-700 text-xs"
                       defaultValue=""
                     >
                       <option value="" disabled>Action...</option>
@@ -409,8 +604,8 @@ export default function ReviewPage() {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div>
-      <h3 className="text-sm font-semibold text-gray-400 mb-2">{title}</h3>
+    <div className="rounded-xl bg-white/[0.02] ring-1 ring-white/10 p-4">
+      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">{title}</h3>
       <div className="space-y-2">{children}</div>
     </div>
   );
@@ -418,7 +613,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function TemporalRow({ children, disabled }: { children: React.ReactNode; disabled: boolean }) {
   return (
-    <div className={`flex flex-wrap items-center gap-2 p-2 border border-gray-700 rounded ${disabled ? "opacity-60" : ""}`}>
+    <div className={`flex flex-wrap items-center gap-2 p-2.5 rounded-lg bg-white/[0.02] ring-1 ring-white/10 ${disabled ? "opacity-60" : ""}`}>
       {children}
     </div>
   );
