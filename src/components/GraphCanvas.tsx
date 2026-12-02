@@ -97,6 +97,17 @@ function getPrimaryFactionId(node: GraphNode): string {
   return pick?.factionId ?? UNAFFILIATED_ID;
 }
 
+function rerouteEdges(cy: Core): void {
+  const positions = new Map<string, { x: number; y: number }>();
+  cy.nodes("[?isCharacter]").forEach((node) => {
+    positions.set(node.id(), node.position());
+  });
+
+  cy.edges().forEach((edge) => {
+    edge.data("bend", edgeBend(edge.source().id(), edge.target().id(), positions));
+  });
+}
+
 export default function GraphCanvas({
   data,
   onNodeClick,
@@ -391,6 +402,7 @@ export default function GraphCanvas({
 
     let cy: Core;
     let refitFrame = 0;
+    let rerouteFrame = 0;
     let observer: ResizeObserver | null = null;
     try {
       cy = cytoscape({
@@ -512,9 +524,9 @@ export default function GraphCanvas({
             opacity: 0.5,
             "line-color": "data(color)",
             "curve-style": "unbundled-bezier",
-            // Every edge bows sideways by its own distance so a relation never
-            // runs straight through a character node between its endpoints.
-            "control-point-distance": "data(bend)" as unknown as number,
+            // Recomputed after every node drag so the curve follows the current
+            // layout and avoids character nodes moved into its path.
+            "control-point-distances": "data(bend)" as unknown as number,
             "target-arrow-shape": "triangle",
             "target-arrow-color": "data(color)",
             "arrow-scale": 0.75,
@@ -576,6 +588,15 @@ export default function GraphCanvas({
       onNodeClickRef.current(evt.target.id());
     });
 
+    cy.on("position", "node[?isCharacter]", () => {
+      if (rerouteFrame) return;
+      rerouteFrame = requestAnimationFrame(() => {
+        rerouteFrame = 0;
+        rerouteEdges(cy);
+      });
+    });
+    rerouteEdges(cy);
+
     cyRef.current = cy;
     } catch (err) {
       console.error("Cytoscape init failed:", err);
@@ -587,7 +608,9 @@ export default function GraphCanvas({
 
     return () => {
       cancelAnimationFrame(refitFrame);
+      cancelAnimationFrame(rerouteFrame);
       observer?.disconnect();
+      if (cy && !cy.destroyed()) cy.removeListener("position", "node[?isCharacter]");
       if (cyRef.current) {
         cyRef.current.destroy();
         cyRef.current = null;
