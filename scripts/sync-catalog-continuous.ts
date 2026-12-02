@@ -18,6 +18,7 @@ import { prisma } from "../src/lib/prisma";
 import { fetchPopularMediaPage } from "../src/lib/anilist";
 import { syncOngoingReleases } from "../src/lib/catalog-import";
 import { resolveTotalChapters } from "../src/lib/chapter-count";
+import { acquireSyncLock, SYNC_LOCKS } from "../src/lib/sync-lock";
 
 // Safe rate limit delay: 800ms between requests keeps req/min at ~75 (safe under 90 cap)
 const SAFE_DELAY_MS = 800;
@@ -33,6 +34,13 @@ const maxPagesArg = args.find((a) => a.startsWith("--maxPages="));
 const maxPages = maxPagesArg ? parseInt(maxPagesArg.split("=")[1], 10) : 15;
 
 async function runCatalogCycle() {
+  const lock = await acquireSyncLock(SYNC_LOCKS.CATALOG);
+  if (!lock.acquired) {
+    console.log("Another catalog sync already holds the PostgreSQL advisory lock; skipping this cycle.");
+    return;
+  }
+
+  try {
   console.log(`[${new Date().toLocaleTimeString()}] Starting catalog sync cycle...`);
 
   // 1. Sync ongoing / releasing manhwa & manga
@@ -152,6 +160,9 @@ async function runCatalogCycle() {
 
   const finalCount = await prisma.media.count();
   console.log(`\nCycle finished! Total media catalog in database: ${finalCount}`);
+  } finally {
+    await lock.release();
+  }
 }
 
 async function main() {

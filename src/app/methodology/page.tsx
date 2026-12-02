@@ -146,38 +146,6 @@ export default async function MethodologyPage() {
             );
           })}
         </div>
-
-        {/* Feature summary card */}
-        <div className="mt-14 rounded-2xl bg-white/[0.02] ring-1 ring-white/10 p-6 sm:p-7 space-y-4">
-          <div className="flex items-center gap-3">
-            <span className="p-2 rounded-xl bg-indigo-500/10 text-indigo-400 ring-1 ring-indigo-500/20">
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-              </svg>
-            </span>
-            <div>
-              <h3 className="text-sm font-bold text-white">Zero Leakage Verification</h3>
-              <p className="text-xs text-slate-400">Diterapkan via deterministic server-side filtering di PostgreSQL</p>
-            </div>
-          </div>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Setiap query karakter dan relasi difilter secara deterministik di tingkat database PostgreSQL menggunakan batas <code className="text-indigo-300 font-mono">validFrom</code> dan <code className="text-indigo-300 font-mono">validUntil</code> chapter. Data bab mendatang tidak pernah dikirim ke client, membuat inspeksi elemen (inspect-element) tidak dapat membocorkan spoiler.
-          </p>
-          <div className="pt-2 flex items-center gap-3">
-            <Link
-              href="/#catalog"
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors"
-            >
-              Explore Catalog
-            </Link>
-            <Link
-              href="/about"
-              className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-medium transition-colors"
-            >
-              Read Project Story
-            </Link>
-          </div>
-        </div>
       </div>
     </div>
   );

@@ -26,6 +26,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { prisma } from "../src/lib/prisma";
+import { acquireSyncLock, SYNC_LOCKS } from "../src/lib/sync-lock";
 import { buildSeriesConfigs } from "./series-config";
 import { enrichMedia } from "./enrich-all";
 
@@ -45,6 +46,14 @@ function run(script: string, args: string[] = []): Promise<number> {
 }
 
 async function main() {
+  const lock = await acquireSyncLock(SYNC_LOCKS.LORE);
+  if (!lock.acquired) {
+    console.log("Another lore sync already holds the PostgreSQL advisory lock; exiting.");
+    await prisma.$disconnect();
+    return;
+  }
+
+  try {
   const limitArg = process.argv.find((a) => a.startsWith("--limit="));
   const limit = limitArg ? `--limit=${limitArg.split("=")[1]}` : "--limit=20";
 
@@ -75,6 +84,9 @@ async function main() {
 
   console.log(`\n=== Global lore sync finished. ok=${ok} failed=${failed} ===`);
   await prisma.$disconnect();
+  } finally {
+    await lock.release();
+  }
 }
 
 main().catch((err) => {
