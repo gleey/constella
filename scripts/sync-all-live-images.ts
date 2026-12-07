@@ -7,7 +7,8 @@
 
 import { prisma } from "../src/lib/prisma";
 import { fetchMediaDetail, mediaTitleForms, searchMedia } from "../src/lib/anilist";
-import { resolveFandomWikiSubdomain, fetchCharacterImage } from "../src/lib/fandom";
+import { resolveFandomWikiSubdomain, fetchCharacterImage, fetchCharacterDebutChapter } from "../src/lib/fandom";
+import { fetchAltCharacterRoster } from "../src/lib/alt-sources";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { resolveCharacterName } from "../src/lib/name-resolution";
 
@@ -83,8 +84,28 @@ async function main() {
       console.log(`  ✓ Connected Fandom Wiki: ${wikiSubdomain}`);
     }
 
-    // 4. Verify & repair each character image
+    // Fetch the secondary roster once, including portraits for names already on Wikipedia.
+    const altRoster = m.characters.some((c) => isBrokenImageUrl(c.imageUrl))
+      ? await fetchAltCharacterRoster(m.title, synonyms, m.type === "MANHWA" ? "MANHWA" : "MANGA", 300)
+      : [];
+    const altCandidates = altRoster.map((c, index) => ({ ...c, id: String(index) }));
+    const main = detail?.characters.find((c) => c.role === "MAIN");
+    const protagonistId = main ? resolveCharacterName(main.name, m.characters) : null;
+    if (protagonistId) {
+      await prisma.$transaction([
+        prisma.character.updateMany({ where: { mediaId: m.id, isProtagonist: true, id: { not: protagonistId } }, data: { isProtagonist: false } }),
+        prisma.character.update({ where: { id: protagonistId }, data: { isProtagonist: true } }),
+      ]);
+    }
+
+    // 4. Verify debut and repair each character image.
     for (const c of m.characters) {
+      if (!c.debutKnown && wikiSubdomain) {
+        const debut = await fetchCharacterDebutChapter(wikiSubdomain, c.name, c.aliases);
+        if (debut !== null && debut <= m.totalChapters) {
+          await prisma.character.update({ where: { id: c.id }, data: { introducedAtChapter: debut, debutKnown: true } });
+        }
+      }
       const needsRepair = isBrokenImageUrl(c.imageUrl);
       if (!needsRepair) {
         console.log(`  ✓ "${c.name}": image already valid`);
@@ -149,6 +170,11 @@ async function main() {
         } catch (e: unknown) {
           console.log(`    ! Fandom fetch error: ${e instanceof Error ? e.message : String(e)}`);
         }
+      }
+
+      if (!foundUrl) {
+        const match = resolveCharacterName(c.name, altCandidates);
+        if (match !== null) foundUrl = altRoster[Number(match)].imageUrl || null;
       }
 
       // Tier 3: Update DB if resolved

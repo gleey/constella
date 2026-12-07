@@ -367,26 +367,36 @@ async function runTests() {
   // ── Test 5: Specific seed data assertions ─────────────────────────────
   console.log("\n--- Test 5: Seed data specific assertions ---");
 
-  // Ch 30: Hae-In Cha (ch7) should appear (introduced at ch7, not ch40 as in old seed)
+  // Ch 30: Jin-U Seong present; Hae-In Cha absent (Hae-In introduced ch65).
   try {
     const g30 = await buildGraph(media.id, 30);
     const names30 = g30.nodes.map(n => n.name);
-    assert(names30.includes("Hae-In Cha"), "Hae-In Cha should appear at ch30 (introduced ch7)");
+    assert(!names30.includes("Hae-In Cha"), "Hae-In Cha should not appear at ch30");
     assert(names30.includes("Jin-U Seong"), "Jin-U Seong should appear at ch30");
-    pass("ch30: Hae-In Cha present, Jin-U Seong present");
+    pass("ch30: Hae-In Cha absent, Jin-U Seong present");
   } catch (err) {
-    fail("ch30: Hae-In Cha present, Jin-U Seong present", err);
+    fail("ch30: Hae-In Cha absent, Jin-U Seong present", err);
   }
 
-  // Ch 50: Hae-In Cha should appear, Goto Ryuji should NOT (Goto introduced ch125)
+  // Ch 70: Hae-In Cha should appear (Hae-In introduced ch65)
   try {
-    const g50 = await buildGraph(media.id, 50);
-    const names50 = g50.nodes.map(n => n.name);
-    assert(names50.includes("Hae-In Cha"), "Hae-In Cha should appear at ch50");
-    assert(!names50.includes("Goto Ryuji"), "Goto should not appear at ch50");
-    pass("ch50: Hae-In Cha present, Goto absent");
+    const g70 = await buildGraph(media.id, 70);
+    const names70 = g70.nodes.map(n => n.name);
+    assert(names70.includes("Hae-In Cha"), "Hae-In Cha should appear at ch70");
+    pass("ch70: Hae-In Cha present");
   } catch (err) {
-    fail("ch50: Hae-In Cha present, Goto absent", err);
+    fail("ch70: Hae-In Cha present", err);
+  }
+
+  // Ch 75: Hae-In Cha present, Goto Ryuji should NOT (Goto introduced ch85)
+  try {
+    const g75 = await buildGraph(media.id, 75);
+    const names75 = g75.nodes.map(n => n.name);
+    assert(names75.includes("Hae-In Cha"), "Hae-In Cha should appear at ch75");
+    assert(!names75.includes("Goto Ryuji"), "Goto should not appear at ch75");
+    pass("ch75: Hae-In Cha present, Goto absent");
+  } catch (err) {
+    fail("ch75: Hae-In Cha present, Goto absent", err);
   }
 
   // Goto Ryuji: Alive → Deceased exclusive boundary.

@@ -1,0 +1,44 @@
+import type { Core } from "cytoscape";
+
+/** Recompute from the active chapter's edges; keep isolated cast outside the network. */
+export function layoutChapterGraph(cy: Core, protagonistId: string | null): void {
+  const characters = cy.nodes("[?isCharacter]");
+  const connected = characters.filter((node) => node.degree(false) > 0);
+  const isolated = characters.difference(connected).sort((a, b) =>
+    String(a.data("label")).localeCompare(String(b.data("label")))
+  );
+  cy.nodes("[?isZoneLabel]").remove();
+  if (connected.length) {
+    connected.union(connected.connectedEdges()).layout({
+      name: "cose",
+      animate: false,
+      randomize: false,
+      fit: false,
+      nodeDimensionsIncludeLabels: true,
+      nodeRepulsion: () => 26000,
+      idealEdgeLength: () => 210,
+      edgeElasticity: () => 120,
+      gravity: 0.4,
+      componentSpacing: 220,
+      nodeOverlap: 45,
+      numIter: 800,
+    }).run();
+    const anchor = protagonistId ? connected.getElementById(protagonistId) : connected.first();
+    const origin = ((anchor.length ? anchor : connected.first()).nodes().first()).position();
+    const offset = { x: origin.x, y: origin.y };
+    connected.forEach((node) => {
+      const p = node.position();
+      node.position({ x: p.x - offset.x, y: p.y - offset.y });
+    });
+  }
+  const bounds = connected.length ? connected.boundingBox({ includeLabels: true }) : null;
+  const columns = Math.max(1, Math.ceil(Math.sqrt(isolated.length)));
+  const startX = bounds ? bounds.x2 + 280 : 0;
+  const startY = bounds ? bounds.y1 : 0;
+  isolated.forEach((node, index) => {
+    node.position({ x: startX + (index % columns) * 205, y: startY + Math.floor(index / columns) * 185 });
+  });
+  if (isolated.length) {
+    cy.add({ data: { id: "__isolated_label__", label: "No relations at this chapter", isZoneLabel: true }, position: { x: startX + ((columns - 1) * 205) / 2, y: startY - 90 } });
+  }
+}

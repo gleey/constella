@@ -5,6 +5,7 @@ import cytoscape, { type Core } from "cytoscape";
 import type { GraphResponse, GraphFaction, GraphNode } from "@/lib/types";
 import { relationCategory, relationCategoryColor } from "@/lib/relations";
 import { edgeBend } from "@/lib/edge-routing";
+import { layoutChapterGraph } from "@/lib/graph-layout";
 
 interface Props {
   data: GraphResponse;
@@ -17,59 +18,14 @@ const UNAFFILIATED_ID = "__unaffiliated__";
 const UNKNOWN_DEBUT_ID = "__unknown_debut__";
 const UNKNOWN_DEBUT_LABEL_ID = "__unknown_debut_label__";
 
-const KNOWN_PROTAGONISTS = [
-  "sung jinwoo",
-  "jinwoo",
-  "kim dokja",
-  "dokja",
-  "arthur leywin",
-  "jaehwan",
-  "twenty-fifth bam",
-  "twenty-fifth baam",
-  "bam",
-  "baam",
-  "shin youngwoo",
-  "grid",
-  "kang jinhyuk",
-  "vikir",
-  "vikir van baskerville",
-  "oh kangwoo",
-  "kangwoo",
-  "ed rothtaylor",
-  "mok gyeong-un",
-  "bjorn yandel",
-];
-
-/** Identify the main character from the active nodes. */
+/** Only source-assigned protagonists receive the MC highlight. */
 function findMainCharacterId(
   nodes: GraphNode[],
-  edges: GraphResponse["edges"],
+  _edges: GraphResponse["edges"],
   protagonistId?: string | null,
 ): string | null {
-  if (nodes.length === 0) return null;
-  // Backend-resolved protagonist wins — stable for the whole series.
   if (protagonistId && nodes.some((n) => n.id === protagonistId)) return protagonistId;
-  for (const node of nodes) {
-    const lower = node.name.toLowerCase();
-    if (KNOWN_PROTAGONISTS.some((p) => lower.includes(p))) {
-      return node.id;
-    }
-  }
-  const degreeMap = new Map<string, number>();
-  for (const e of edges) {
-    degreeMap.set(e.source, (degreeMap.get(e.source) || 0) + 1);
-    degreeMap.set(e.target, (degreeMap.get(e.target) || 0) + 1);
-  }
-  // Fallback: MC is usually the most connected character; earliest debut only breaks ties.
-  const sorted = [...nodes].sort((a, b) => {
-    const degA = degreeMap.get(a.id) || 0;
-    const degB = degreeMap.get(b.id) || 0;
-    if (degA !== degB) return degB - degA;
-    const dA = a.debutChapter ?? 1;
-    const dB = b.debutChapter ?? 1;
-    return dA - dB;
-  });
-  return sorted[0].id;
+  return nodes.find((node) => node.isProtagonist)?.id ?? null;
 }
 
 /** Build a color lookup: factionId → colorHex (soft fallback). */
@@ -82,12 +38,10 @@ function factionColorMap(factions: GraphFaction[]) {
 }
 
 /** Fit ke karakter saja (bukan bubble faksi) dan pusatkan ke protagonist. */
-function fitGraph(cy: Core, mainCharId: string | null) {
+function fitGraph(cy: Core) {
   const characters = cy.nodes("[?isCharacter]");
   if (characters.length) cy.fit(characters, 70);
-  cy.zoom(Math.max(0.25, Math.min(1.15, cy.zoom())));
-  const anchor = mainCharId ? cy.getElementById(mainCharId) : characters;
-  if (anchor && anchor.length) cy.center(anchor);
+  cy.zoom(Math.min(1.15, cy.zoom()));
 }
 
 /** Get primary faction ID for a character node. */
@@ -576,8 +530,10 @@ export default function GraphCanvas({
       maxZoom: 2.5,
     });
 
+    layoutChapterGraph(cy, mainCharId);
+
     // ── 5. Fit & center pada protagonist ──────────────────────────────────
-    fitGraph(cy, mainCharId);
+    fitGraph(cy);
 
     // Refit when the viewport changes (phone rotation, browser chrome, panel
     // open/close) so the graph never stays clipped at a stale zoom level.
@@ -585,7 +541,7 @@ export default function GraphCanvas({
       cancelAnimationFrame(refitFrame);
       refitFrame = requestAnimationFrame(() => {
         cy.resize();
-        fitGraph(cy, mainCharId);
+        fitGraph(cy);
       });
     });
     observer.observe(container);
@@ -629,7 +585,7 @@ export default function GraphCanvas({
   const handleZoomOut = () => cyRef.current?.zoom(cyRef.current.zoom() * 0.8);
   const handleFit = () => {
     if (!cyRef.current) return;
-    fitGraph(cyRef.current, findMainCharacterId(data.nodes, data.edges, data.protagonistId));
+    fitGraph(cyRef.current);
   };
 
   return (
@@ -677,7 +633,7 @@ export default function GraphCanvas({
       {/* Canvas Hint */}
       <div className="absolute bottom-4 right-4 z-10 pointer-events-none hidden sm:block">
         <span className="text-[11px] text-slate-400 bg-[#0b0f19]/90 px-3 py-1.5 rounded-full border border-[#1e293b]">
-          Main character centered • Faction-colored sectors • Dashed grey = debut unknown • Line colour = relation type • Click a node for bio & relations
+          Layout follows active relations • Unconnected characters separated • Dashed grey = debut unknown • Line colour = relation type • Click a node for bio & relations
         </span>
       </div>
     </div>

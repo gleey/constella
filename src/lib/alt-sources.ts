@@ -16,9 +16,11 @@
  */
 
 import { cacheGet, cacheSet } from "./api-cache";
+import { resolveCharacterName } from "./name-resolution";
 
 const WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php";
 const KITSU_API = "https://kitsu.io/api/edge";
+const JIKAN_API = "https://api.jikan.moe/v4";
 
 /**
  * Fallback lookups are repeated once per character during a lore sync, so a
@@ -673,7 +675,7 @@ export function buildKitsuCharacterText(character: KitsuCharacter, seriesTitle: 
 // Unified fallback resolver
 // ---------------------------------------------------------------------------
 
-export type AltSourceName = "wikipedia" | "kitsu";
+export type AltSourceName = "wikipedia" | "kitsu" | "jikan";
 
 export interface AltCharacterSource {
   /** Where the text came from. */
@@ -764,7 +766,15 @@ export async function fetchAltCharacterRoster(
     source: AltSourceName,
   ) => {
     const key = normTitle(name);
-    if (!key || seen.has(key)) return;
+    if (!key) return;
+    if (seen.has(key)) {
+      const existing = roster.find((character) => normTitle(character.name) === key);
+      if (existing) {
+        if (!existing.imageUrl && imageUrl) existing.imageUrl = imageUrl;
+        existing.aliases = [...new Set([...existing.aliases, ...aliases])];
+      }
+      return;
+    }
     seen.add(key);
     roster.push({ name, aliases, imageUrl, source });
   };
@@ -775,7 +785,7 @@ export async function fetchAltCharacterRoster(
     if (page) {
       for (const name of extractWikipediaCharacterNames(page.wikitext)) {
         push(name, [], "", "wikipedia");
-        if (roster.length >= maxResults) return roster;
+        if (roster.length >= maxResults) break;
       }
     }
   } catch {
@@ -788,8 +798,57 @@ export async function fetchAltCharacterRoster(
     if (media) {
       const chars = await fetchKitsuCharacters(media.id, maxResults);
       for (const c of chars) {
-        push(c.name, c.aliases, c.imageUrl, "kitsu");
-        if (roster.length >= maxResults) break;
+        const candidates = roster.map((character, index) => ({ ...character, id: String(index) }));
+        const matchedId = resolveCharacterName(c.name, candidates);
+        if (matchedId !== null) {
+          const existing = roster[Number(matchedId)];
+          if (!existing.imageUrl) existing.imageUrl = c.imageUrl;
+          existing.aliases = [...new Set([...existing.aliases, ...c.aliases, c.name])].filter((name) => name !== existing.name);
+        } else if (roster.length < maxResults) {
+          push(c.name, c.aliases, c.imageUrl, "kitsu");
+        }
+      }
+    }
+  } catch {
+    // Return whatever we have.
+  }
+
+  // Jikan (MyAnimeList) adds character portraits and names when AniList/Fandom/Kitsu miss them.
+  try {
+    const cacheKey = `alt:jikan-chars:${normTitle(seriesTitle)}`;
+    let jikanChars = cacheGet<Array<{ name: string; imageUrl: string }>>(cacheKey);
+    if (!jikanChars) {
+      jikanChars = [];
+      for (const title of [seriesTitle, ...synonyms].filter((t) => t.trim().length >= 3).slice(0, 2)) {
+        const searchJson = (await fetchJson(`${JIKAN_API}/manga?q=${encodeURIComponent(title)}&limit=5`, 8000)) as {
+          data?: Array<{ mal_id?: number; title?: string; title_english?: string }>;
+        } | null;
+        const match = (searchJson?.data ?? []).find((m) =>
+          [m.title, m.title_english].some((t) => t && normTitle(t) === normTitle(title))
+        ) ?? searchJson?.data?.[0];
+        if (!match?.mal_id) continue;
+        const charsJson = (await fetchJson(`${JIKAN_API}/manga/${match.mal_id}/characters`, 8000)) as {
+          data?: Array<{ character?: { name?: string; images?: { webp?: { image_url?: string }; jpg?: { image_url?: string } } } }>;
+        } | null;
+        for (const item of charsJson?.data ?? []) {
+          const rawName = item.character?.name?.trim();
+          if (!rawName) continue;
+          const displayName = rawName.includes(",") ? rawName.split(",").map((s) => s.trim()).reverse().join(" ") : rawName;
+          const img = item.character?.images?.webp?.image_url || item.character?.images?.jpg?.image_url || "";
+          if (img && !img.includes("questionmark")) jikanChars.push({ name: displayName, imageUrl: img });
+        }
+        if (jikanChars.length > 0) break;
+      }
+      cacheSet(cacheKey, jikanChars, ALT_CACHE_TTL);
+    }
+    for (const c of jikanChars) {
+      const candidates = roster.map((character, index) => ({ ...character, id: String(index) }));
+      const matchedId = resolveCharacterName(c.name, candidates);
+      if (matchedId !== null) {
+        const existing = roster[Number(matchedId)];
+        if (!existing.imageUrl) existing.imageUrl = c.imageUrl;
+      } else if (roster.length < maxResults) {
+        push(c.name, [], c.imageUrl, "jikan");
       }
     }
   } catch {

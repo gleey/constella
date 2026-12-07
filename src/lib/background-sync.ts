@@ -20,6 +20,8 @@ import {
   fetchCharacterImage,
   fetchFandomCategoryCharacters,
   parseInfoboxRelations,
+  parseDebutFromWikitext,
+  fetchCharacterDebutChapter,
   type WikiRelation,
 } from "./fandom";
 import { parseCharacterWikitext, type GeminiParsedCharacter, normalizeGeminiOutput, getGeminiModels } from "./gemini";
@@ -332,50 +334,87 @@ async function runCatalogSync(targetAnilistId?: number) {
       // AniList romanization variants like "Dok-Ja Kim" duplicating "Kim Dokja").
       const dbChars = await prisma.character.findMany({
         where: { mediaId: media.id },
-        select: { id: true, name: true, aliases: true, imageUrl: true, introducedAtChapter: true, debutKnown: true },
+        select: { id: true, name: true, aliases: true, imageUrl: true, introducedAtChapter: true, debutKnown: true, isProtagonist: true },
       });
 
-      // Resolve broken/missing portraits in parallel BEFORE the DB loop so the
-      // per-character network calls overlap instead of serializing on each
-      // create/update. Concurrency-bounded to be a good API citizen.
+      // Resolve missing portraits + debut chapters in parallel BEFORE the DB loop.
       const resolvedImages: (string | null)[] = new Array(charactersToSync.length).fill(null);
+      const resolvedDebuts: (number | null)[] = new Array(charactersToSync.length).fill(null);
+      const existingByCandIdx = charactersToSync.map((c) => {
+        const exact = dbChars.find((d) => d.name === c.name) ?? null;
+        if (exact) return exact;
+        return dbChars.find((d) => shouldMergeCharacters(c.name, d.name) !== null) ?? null;
+      });
       if (wikiSubdomain) {
         const IMG_CONCURRENCY = 6;
         for (let i = 0; i < charactersToSync.length; i += IMG_CONCURRENCY) {
           const batch = charactersToSync.slice(i, i + IMG_CONCURRENCY);
-          const results = await Promise.allSettled(
-            batch.map((c) =>
-              isBrokenImageUrl(c.imageUrl)
-                ? fetchCharacterImage(wikiSubdomain, c.name, c.aliases)
-                : Promise.resolve(null)
-            )
+          const imgResults = await Promise.allSettled(
+            batch.map((c, j) => {
+              const ex = existingByCandIdx[i + j];
+              const needImg = isBrokenImageUrl(c.imageUrl) && (!ex || isBrokenImageUrl(ex.imageUrl));
+              return needImg ? fetchCharacterImage(wikiSubdomain, c.name, c.aliases) : Promise.resolve(null);
+            })
           );
-          results.forEach((r, j) => {
+          const debutResults = await Promise.allSettled(
+            batch.map((c, j) => {
+              const ex = existingByCandIdx[i + j];
+              return !ex?.debutKnown
+                ? fetchCharacterDebutChapter(wikiSubdomain, c.name, c.aliases)
+                : Promise.resolve(null);
+            })
+          );
+          imgResults.forEach((r, j) => {
             if (r.status === "fulfilled" && r.value) resolvedImages[i + j] = r.value;
+          });
+          debutResults.forEach((r, j) => {
+            if (r.status === "fulfilled" && typeof r.value === "number" && r.value >= 1 && r.value <= totalChapters) {
+              resolvedDebuts[i + j] = r.value;
+            }
           });
         }
       }
 
+      // Secondary portrait fallback (Kitsu + Jikan/MAL) when AniList & Fandom still leave empty portraits.
+      const stillMissingImage = charactersToSync.some((c, i) => {
+        const ex = existingByCandIdx[i];
+        return isBrokenImageUrl(c.imageUrl) && (!ex || isBrokenImageUrl(ex.imageUrl)) && !resolvedImages[i];
+      });
+      if (stillMissingImage) {
+        try {
+          const altRoster = await fetchAltCharacterRoster(
+            anilistDetail.title,
+            mediaTitleForms(anilistDetail),
+            anilistDetail.countryOfOrigin === "KR" ? "MANHWA" : "MANGA",
+            100,
+          );
+          const altPool = altRoster.map((rc, index) => ({ id: String(index), name: rc.name, aliases: rc.aliases }));
+          for (let i = 0; i < charactersToSync.length; i++) {
+            if (!isBrokenImageUrl(charactersToSync[i].imageUrl) || resolvedImages[i]) continue;
+            const hit = resolveCharacterName(charactersToSync[i].name, altPool);
+            if (hit !== null && altRoster[Number(hit)].imageUrl) {
+              resolvedImages[i] = altRoster[Number(hit)].imageUrl;
+            }
+          }
+        } catch {
+          // non-fatal
+        }
+      }
+
+      const primaryMainName = mainChars[0]?.name ?? null;
       for (let idx = 0; idx < charactersToSync.length; idx++) {
         const c = charactersToSync[idx];
         let finalImage = c.imageUrl;
 
-        // Fetch Fandom image if AniList image broken/missing (cached)
-        if (isBrokenImageUrl(finalImage) && wikiSubdomain && resolvedImages[idx]) {
+        // Fetch Fandom / alt image if AniList image broken/missing
+        if (isBrokenImageUrl(finalImage) && resolvedImages[idx]) {
           finalImage = resolvedImages[idx]!;
         }
 
-        const estimatedIntro = charIntroMap.get(c.name) || 1;
-        // Exact match first, then conservative same-person match
-        // (canon-equal / token-reorder / curated-pair — never fuzzy).
-        let existing = dbChars.find((d) => d.name === c.name) ?? null;
-        if (!existing) {
-          const dupe = dbChars.find((d) => shouldMergeCharacters(c.name, d.name) !== null);
-          if (dupe) {
-            addLog(`Dedup: "${c.name}" sudah ada sebagai "${dupe.name}" — digabung, bukan duplikat.`);
-            existing = dupe;
-          }
-        }
+        const verifiedDebut = resolvedDebuts[idx];
+        const estimatedIntro = verifiedDebut ?? (charIntroMap.get(c.name) || 1);
+        const existing = existingByCandIdx[idx];
+        const isPrimaryMain = primaryMainName !== null && c.name === primaryMainName;
 
         // Every sync overwrites the row's mutable fields from the fresh source
         // data — nothing is skipped because it "was synced before". Matching
@@ -387,15 +426,19 @@ async function runCatalogSync(targetAnilistId?: number) {
           if (c.name !== existing.name) aliasSet.add(c.name);
           const nextAliases = Array.from(aliasSet).filter((a) => a !== existing.name);
           const nextImage = finalImage || existing.imageUrl;
-          // Jangan timpa chapter debut yang sudah terverifikasi (lore/wiki) dengan
-          // estimasi role-based — estimasi hanya untuk yang debutKnown = false.
-          const nextIntro = existing.debutKnown
-            ? existing.introducedAtChapter
-            : Math.max(1, Math.min(estimatedIntro, totalChapters));
+          const nextDebutKnown = existing.debutKnown || verifiedDebut !== null;
+          const nextIntro = verifiedDebut !== null
+            ? verifiedDebut
+            : existing.debutKnown
+              ? existing.introducedAtChapter
+              : Math.max(1, Math.min(estimatedIntro, totalChapters));
+          const nextProto = primaryMainName !== null ? isPrimaryMain : existing.isProtagonist;
           if (
             nextImage !== existing.imageUrl ||
             nextAliases.length !== existing.aliases.length ||
-            nextIntro !== existing.introducedAtChapter
+            nextIntro !== existing.introducedAtChapter ||
+            nextDebutKnown !== existing.debutKnown ||
+            nextProto !== existing.isProtagonist
           ) {
             await prisma.character.update({
               where: { id: existing.id },
@@ -403,11 +446,15 @@ async function runCatalogSync(targetAnilistId?: number) {
                 imageUrl: nextImage,
                 aliases: nextAliases,
                 introducedAtChapter: nextIntro,
+                debutKnown: nextDebutKnown,
+                isProtagonist: nextProto,
               },
             });
             existing.imageUrl = nextImage;
             existing.aliases = nextAliases;
             existing.introducedAtChapter = nextIntro;
+            existing.debutKnown = nextDebutKnown;
+            existing.isProtagonist = nextProto;
           }
         } else {
           const created = await prisma.character.create({
@@ -417,7 +464,8 @@ async function runCatalogSync(targetAnilistId?: number) {
               aliases: c.aliases,
               imageUrl: finalImage || "",
               introducedAtChapter: estimatedIntro,
-              isProtagonist: c.name === (mainChars[0]?.name ?? ""),
+              debutKnown: verifiedDebut !== null,
+              isProtagonist: isPrimaryMain,
             },
           });
           dbChars.push({
@@ -427,101 +475,17 @@ async function runCatalogSync(targetAnilistId?: number) {
             imageUrl: created.imageUrl,
             introducedAtChapter: created.introducedAtChapter,
             debutKnown: created.debutKnown,
+            isProtagonist: created.isProtagonist,
           });
         }
       }
 
-      // Create basic relationships between MAIN characters (no AI needed)
-      if (mainChars.length >= 2) {
-        const allChars = await prisma.character.findMany({ where: { mediaId: media.id } });
-        const charByName = new Map(allChars.map((ch) => [ch.name, ch]));
-
-        // Load ALL existing relationships for this media once, then reason in
-        // memory. This replaces ~70 findFirst + ~140 create + ~70 update round
-        // trips per series with 2 bulk reads + a couple of createMany calls.
-        const existingRels = await prisma.relationship.findMany({ where: { mediaId: media.id } });
-        // Unordered pair key independent of direction, plus relationType for the
-        // main-character heuristic which is type-specific.
-        const relKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-        const existingByType = new Set(existingRels.map((r) => `${relKey(r.sourceCharacterId, r.targetCharacterId)}|${r.relationType}`));
-        const existingAnyType = new Set(existingRels.map((r) => relKey(r.sourceCharacterId, r.targetCharacterId)));
-
-        const toCreate: Array<{
-          mediaId: string; sourceCharacterId: string; targetCharacterId: string;
-          relationType: string; validFrom: number; validUntil: null; isSensitive: boolean;
-        }> = [];
-
-        // Find protagonist (first MAIN character)
-        const protagonist = mainChars[0]?.name;
-        if (protagonist && charByName.has(protagonist)) {
-          const protoId = charByName.get(protagonist)!.id;
-
-          // Create relationships with other MAIN characters
-          for (let i = 1; i < mainChars.length; i++) {
-            const otherName = mainChars[i].name;
-            if (!charByName.has(otherName)) continue;
-            const otherId = charByName.get(otherName)!.id;
-
-            // Heuristic: first 2 MAIN = rivals, rest = allies
-            const relationType = i <= 2 ? "Rival" : "Ally";
-            const validFrom = Math.max(charIntroMap.get(protagonist) || 1, charIntroMap.get(otherName) || 1);
-
-            if (protoId === otherId) continue; // never link a character to itself
-            if (existingByType.has(`${relKey(protoId, otherId)}|${relationType}`)) continue;
-
-            // Forward + reverse
-            toCreate.push(
-              { mediaId: media.id, sourceCharacterId: protoId, targetCharacterId: otherId, relationType, validFrom, validUntil: null, isSensitive: false },
-              { mediaId: media.id, sourceCharacterId: otherId, targetCharacterId: protoId, relationType, validFrom, validUntil: null, isSensitive: false },
-            );
-            existingByType.add(`${relKey(protoId, otherId)}|${relationType}`);
-            existingAnyType.add(relKey(protoId, otherId));
-          }
-        }
-
-        // Chain edges: link characters consecutive by debut chapter so EVERY
-        // character has >= 1 relationship — including non-MC to non-MC pairs.
-        // Edge appears exactly when the later of the two debuts
-        // (validFrom = max of both intros), so chapter progression always
-        // grows both nodes and connecting lines.
-        const sorted = [...allChars].sort(
-          (a, b) => a.introducedAtChapter - b.introducedAtChapter || a.name.localeCompare(b.name),
-        );
-        for (let i = 1; i < sorted.length; i++) {
-          const prev = sorted[i - 1];
-          const cur = sorted[i];
-          if (prev.id === cur.id) continue; // safety: never self-link
-          if (existingAnyType.has(relKey(prev.id, cur.id))) continue;
-          const vf = Math.max(prev.introducedAtChapter, cur.introducedAtChapter);
-          toCreate.push(
-            { mediaId: media.id, sourceCharacterId: prev.id, targetCharacterId: cur.id, relationType: "Ally", validFrom: vf, validUntil: null, isSensitive: false },
-            { mediaId: media.id, sourceCharacterId: cur.id, targetCharacterId: prev.id, relationType: "Ally", validFrom: vf, validUntil: null, isSensitive: false },
-          );
-          existingAnyType.add(relKey(prev.id, cur.id));
-        }
-
-        if (toCreate.length > 0) {
-          await prisma.relationship.createMany({ data: toCreate });
-        }
-
-        // Align validFrom: no edge may start before both endpoints debuted.
-        // Merge in the just-created rows (they are already aligned by
-        // construction) then batch updates by distinct target validFrom.
-        const allRels = [...existingRels, ...toCreate.map((c, i) => ({ id: `new-${i}`, ...c }))];
-        const introOf = new Map(allChars.map((c) => [c.id, c.introducedAtChapter]));
-        const updatesByValidFrom = new Map<number, string[]>();
-        for (const r of allRels) {
-          const need = Math.max(introOf.get(r.sourceCharacterId) ?? 1, introOf.get(r.targetCharacterId) ?? 1);
-          if (r.validFrom < need && !r.id.startsWith("new-")) {
-            const arr = updatesByValidFrom.get(need) ?? [];
-            arr.push(r.id);
-            updatesByValidFrom.set(need, arr);
-          }
-        }
-        for (const [need, ids] of updatesByValidFrom) {
-          await prisma.relationship.updateMany({
-            where: { id: { in: ids } },
-            data: { validFrom: need },
+      if (primaryMainName !== null) {
+        const mainCharRow = dbChars.find((d) => d.name === primaryMainName);
+        if (mainCharRow) {
+          await prisma.character.updateMany({
+            where: { mediaId: media.id, isProtagonist: true, id: { not: mainCharRow.id } },
+            data: { isProtagonist: false },
           });
         }
       }
@@ -541,6 +505,29 @@ async function runCatalogSync(targetAnilistId?: number) {
         ).map((c) => c.name);
         await prisma.character.deleteMany({ where: { id: { in: staleIds } } });
         addLog(`Membersihkan ${staleIds.length} karakter usang dari ${anilistDetail.title}: ${staleNames.slice(0, 8).join(", ")}${staleNames.length > 8 ? ", …" : ""}`);
+      }
+
+      // Align existing relationships so no edge appears before both endpoints debuted.
+      const remainingChars = await prisma.character.findMany({
+        where: { mediaId: media.id },
+        select: { id: true, introducedAtChapter: true },
+      });
+      const introById = new Map(remainingChars.map((c) => [c.id, c.introducedAtChapter]));
+      const existingRels = await prisma.relationship.findMany({
+        where: { mediaId: media.id },
+        select: { id: true, sourceCharacterId: true, targetCharacterId: true, validFrom: true },
+      });
+      const updatesByValidFrom = new Map<number, string[]>();
+      for (const r of existingRels) {
+        const need = Math.max(introById.get(r.sourceCharacterId) ?? 1, introById.get(r.targetCharacterId) ?? 1);
+        if (r.validFrom < need) {
+          const ids = updatesByValidFrom.get(need) ?? [];
+          ids.push(r.id);
+          updatesByValidFrom.set(need, ids);
+        }
+      }
+      for (const [need, ids] of updatesByValidFrom) {
+        await prisma.relationship.updateMany({ where: { id: { in: ids } }, data: { validFrom: need } });
       }
 
       globalState.completedSeries++;
@@ -788,8 +775,9 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
           if (!r.targetName || !r.relationType) continue;
           const targetCharId = resolveCharacterName(r.targetName, dbCharacters);
           if (!targetCharId || targetCharId === sourceCharId) continue;
+          const targetChar = dbCharacters.find((c) => c.id === targetCharId);
 
-          const vFrom = Math.max(1, r.validFrom || introduced);
+          const vFrom = Math.max(1, r.validFrom || introduced, introduced, targetChar?.introducedAtChapter ?? 1);
           const vUntil =
             r.validUntil !== null && r.validUntil !== undefined && r.validUntil > vFrom
               ? r.validUntil
@@ -934,9 +922,11 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
           }
         }
 
-        const introduced = parsed
+        const sourcedDebut = wikiRes ? parseDebutFromWikitext(wikiRes.wikitext) : null;
+        const verifiedDebut = sourcedDebut !== null && sourcedDebut <= media.totalChapters ? sourcedDebut : null;
+        const introduced = verifiedDebut ?? (parsed
           ? Math.min(Math.max(1, parsed.introducedAtChapter || 1), media.totalChapters)
-          : dbChar.introducedAtChapter;
+          : dbChar.introducedAtChapter);
 
         // Review mode: AI output goes to the admin queue, not to the live graph.
         // Deterministic infobox relations are free and reliable, so when there is
@@ -971,7 +961,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
         // Save debut chapter
         await prisma.character.update({
           where: { id: dbChar.id },
-          data: { introducedAtChapter: introduced },
+          data: { introducedAtChapter: introduced, ...(verifiedDebut !== null ? { debutKnown: true } : {}) },
         });
 
         // Save Descriptions

@@ -50,7 +50,7 @@ export async function GET(
   }
 
   // ── Layer 1: Factions, Characters & All-series degree in parallel ────
-  const [factions, characters, allRelationships] = await Promise.all([
+  const [factions, characters] = await Promise.all([
     prisma.faction.findMany({
       where: { mediaId, ...factionVisibleAt(chapter) },
       select: { id: true, name: true, colorHex: true },
@@ -66,10 +66,6 @@ export async function GET(
         debutKnown: true,
         isProtagonist: true,
       },
-    }),
-    prisma.relationship.findMany({
-      where: { mediaId },
-      select: { sourceCharacterId: true, targetCharacterId: true },
     }),
   ]);
 
@@ -150,23 +146,10 @@ export async function GET(
     }),
   ]);
 
-  // ── Protagonist: stable for the whole series, never re-derived per chapter ─
-  // Degree is counted over ALL relationships of the series, and an explicit
-  // isProtagonist flag (set from AniList's MAIN role) wins.
-  const degree = new Map<string, number>();
-  for (const r of allRelationships) {
-    degree.set(r.sourceCharacterId, (degree.get(r.sourceCharacterId) || 0) + 1);
-    degree.set(r.targetCharacterId, (degree.get(r.targetCharacterId) || 0) + 1);
-  }
-  const protagonist =
-    characters.find((c) => c.isProtagonist) ??
-    [...characters].sort(
-      (a, b) =>
-        (degree.get(b.id) || 0) - (degree.get(a.id) || 0) ||
-        a.introducedAtChapter - b.introducedAtChapter ||
-        a.name.localeCompare(b.name),
-    )[0] ??
-    null;
+  // Only source-assigned protagonists qualify; degree does not establish narrative role.
+  const protagonist = [...characters]
+    .filter((character) => character.isProtagonist)
+    .sort((a, b) => a.introducedAtChapter - b.introducedAtChapter || a.name.localeCompare(b.name))[0] ?? null;
 
   // ── Descriptions: deterministic pick per character ───────────────────
   const descByChar = new Map<string, { text: string; isSensitive: boolean }>();

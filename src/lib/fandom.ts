@@ -1593,6 +1593,29 @@ export async function fetchCharacterImage(
     }
   }
 
+  // 3. Fallback: extract infobox/gallery image filenames from wikitext and resolve via imageinfo.
+  if (!pageTitle) {
+    for (const cand of candidateNames.slice(0, 2)) {
+      const raw = await fetchWikitext(subdomain, cand);
+      if (!raw) continue;
+      const wt = await expandInfoboxTemplates(subdomain, raw);
+      const galleryFiles = [...wt.matchAll(/<gallery[^>]*>([\s\S]*?)<\/gallery>/gi)]
+        .flatMap((m) => m[1].split(/\r?\n/).map((line) => line.split("|")[0].trim()))
+        .filter((f) => /\.(png|jpe?g|webp|gif)$/i.test(f));
+      const fieldFiles = [...wt.matchAll(/\|\s*image\d*\s*=\s*(?:\[\[(?:File:|Image:)?([^|\]]+)|([^|\n<\[]{3,}\.(?:png|jpe?g|webp|gif)))/gi)]
+        .map((m) => (m[1] || m[2] || "").trim())
+        .filter(Boolean);
+      const files = [...fieldFiles, ...galleryFiles].slice(0, 3);
+      for (const f of files) {
+        const url = await resolveWikiFileUrl(subdomain, f);
+        if (url && !isPlaceholderImageUrl(url)) {
+          cacheSet(cacheKey, url, FANDOM_CACHE_TTL);
+          return url;
+        }
+      }
+    }
+  }
+
   return null;
 }
 
@@ -1658,6 +1681,30 @@ export async function fetchWikitext(
   }
 
   return content;
+}
+
+/**
+ * Expand transcluded per-character infobox templates (e.g. `{{Baam infobox}}`)
+ * so debut, image, and relation parsers read the actual fields.
+ */
+async function expandInfoboxTemplates(wikiSubdomain: string, wikitext: string): Promise<string> {
+  if (/^\s*\|(?:first_appearance|debut|manhwa|manga|webtoon)\s*=/im.test(wikitext)) {
+    return wikitext;
+  }
+  const tplNames = Array.from(
+    new Set(
+      [...wikitext.matchAll(/\{\{\s*([^\n|{}]*\binfobox\b[^\n|{}]*?)\s*(?:\||\}\})/gi)]
+        .map((m) => m[1].trim())
+        .filter((name) => name.length > 0 && !name.toLowerCase().startsWith("template:")),
+    ),
+  ).slice(0, 2);
+  if (tplNames.length === 0) return wikitext;
+
+  const parts = await Promise.all(
+    tplNames.map((tpl) => fetchWikitext(wikiSubdomain, `Template:${tpl}`)),
+  );
+  const expanded = parts.filter((p): p is string => Boolean(p)).join("\n");
+  return expanded ? `${expanded}\n${wikitext}` : wikitext;
 }
 
 /**
@@ -1847,6 +1894,8 @@ export async function fetchCharacterWikitextSmart(
     }
     return null;
   }
+
+  mainText = await expandInfoboxTemplates(wikiSubdomain, mainText);
 
   // 5. Check for dedicated /Relationships or /Relationship subpages
   try {
@@ -2188,55 +2237,98 @@ export async function fetchFandomCategoryCharactersPaginated(
 
 // ── Character debut chapter ─────────────────────────────────────────────
 
-/** Infobox fields that state where a character first appears. */
-const DEBUT_FIELDS = new Set([
+/** Infobox fields that state where a character first appears in the comic. */
+const DEBUT_CHAPTER_FIELDS = new Set([
   "manhwa",
   "manga",
   "webtoon",
-  "novel",
   "toon",
   "chapter",
   "debut",
   "first_appearance",
+  "firstappearance",
+  "first_chapter",
+  "manga_debut",
+  "manhwa_debut",
+  "webtoon_debut",
+  "appearance",
+]);
+
+/** Secondary fallback only when no comic debut field exists. */
+const DEBUT_EPISODE_FIELDS = new Set([
   "first_episode",
   "episode",
 ]);
 
+function extractEarliestDebutNumber(key: string, value: string, allowBare: boolean): number | null {
+  const segments = value.split(/\r?\n|<br\s*\/?>/i).map((s) => s.trim()).filter(Boolean);
+  const isComicSeg = (s: string) => /\{\{\s*(?:WB|WT|MG|MH|Comic|Webtoon|Manhwa|Manga)\s*\}\}|\(\s*(?:Webtoon|Manhwa|Manga|Comic)\s*\)|\b(?:Webtoon|Manhwa|Manga)\s*:/i.test(s);
+  const isAnimeSeg = (s: string) => /\{\{\s*(?:AN|Anime)\s*\}\}|\(\s*Anime\s*\)|\bAnime\s*:/i.test(s);
+  const isNovelSeg = (s: string) => /\{\{\s*(?:NV|LN|Novel)\s*\}\}|\(\s*(?:Web\s*)?(?:Light\s*)?Novel\s*\)|\bNovel\s*:/i.test(s);
+
+  const nonAnime = segments.filter((s) => !isAnimeSeg(s));
+  const comicSegs = nonAnime.filter(isComicSeg);
+  const nonNovelSegs = nonAnime.filter((s) => !isNovelSeg(s));
+  const pool = comicSegs.length > 0 ? comicSegs : nonNovelSegs.length > 0 ? nonNovelSegs : nonAnime.length > 0 ? nonAnime : segments;
+  const scoped = pool.join("\n");
+
+  const scan = (pattern: RegExp): number | null => {
+    let best: number | null = null;
+    for (const m of scoped.matchAll(pattern)) {
+      const n = Number(m[1]);
+      if (Number.isInteger(n) && n >= 1) best = best === null ? n : Math.min(best, n);
+    }
+    return best;
+  };
+
+  // Prefer explicit Chapter/Ch. tags over Episode/Ep. tags within the same field.
+  let best = scan(/\b(?:chapters?|ch\.?)\s*[_|:#\s]*\s*(\d{1,4})\b/gi);
+  if (best === null) best = scan(/\b(?:episodes?|ep\.?)\s*[_|:#\s]*\s*(\d{1,4})\b/gi);
+  if (best === null && allowBare) {
+    const bare = scoped.replace(/<[^>]*>/g, "").match(/^\s*(?:\[\[[^|\]]*\|)?\s*(\d{1,4})\b/);
+    if (bare) {
+      const n = Number(bare[1]);
+      if (n >= 1) best = n;
+    }
+  }
+  return best;
+}
+
 /**
- * Pull the earliest "Episode N"/"Chapter N" reference out of an infobox.
+ * Pull the earliest "Chapter N"/"Episode N" reference out of an infobox.
  *
  * Only debut-labelled fields are read. Free-scanning body prose would turn
  * "(As of Episode 66)" in an occupation row into a fake debut chapter.
  */
 export function parseDebutFromWikitext(wikitext: string): number | null {
   const normalize = (s: string) => s.trim().toLowerCase().replace(/[\s_-]+/g, "_");
+  // Some infoboxes keep several params on one physical line
+  // (`|affiliations = X|first_appearance = [[...`); break before any
+  // `|name =` boundary so per-field parsing sees each param.
+  const fields = wikitext
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/\|(?=\s*[A-Za-z][A-Za-z0-9_()\- ]{0,28}=)/g, "\n|")
+    .split(/\r?\n(?=\s*\||\s*}}|\s*==)/);
 
-  let best: number | null = null;
-  for (const rawLine of wikitext.split(/\r?\n/).slice(0, 120)) {
+  let bestChapter: number | null = null;
+  let bestEpisode: number | null = null;
+  for (const rawLine of fields) {
     const line = rawLine.trim();
     if (!line.startsWith("|")) continue;
     const eq = line.indexOf("=");
     if (eq === -1) continue;
     const key = normalize(line.slice(1, eq));
-    if (!DEBUT_FIELDS.has(key)) continue;
+    const value = line.slice(eq + 1).split(/\n\s*}}/)[0];
 
-    const value = line.slice(eq + 1);
-    const tagged = [...value.matchAll(/\b(?:episode|chapter|ep\.?|ch\.?)\s*#?\s*(\d{1,4})\b/gi)];
-    for (const m of tagged) {
-      const n = Number(m[1]);
-      if (Number.isInteger(n) && n >= 1) best = best === null ? n : Math.min(best, n);
-    }
-    // Bare integer fallback: "|debut = 5" (a value starting with a number).
-    if (best === null && (key === "debut" || key === "chapter" || key === "episode")) {
-      const stripped = value.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, "");
-      const bare = stripped.match(/^\s*(\d{1,4})\b/);
-      if (bare) {
-        const n = Number(bare[1]);
-        if (n >= 1) best = n;
-      }
+    if (DEBUT_CHAPTER_FIELDS.has(key)) {
+      const n = extractEarliestDebutNumber(key, value, key === "debut" || key === "chapter" || key === "manhwa" || key === "manga" || key === "webtoon");
+      if (n !== null) bestChapter = bestChapter === null ? n : Math.min(bestChapter, n);
+    } else if (DEBUT_EPISODE_FIELDS.has(key)) {
+      const n = extractEarliestDebutNumber(key, value, true);
+      if (n !== null) bestEpisode = bestEpisode === null ? n : Math.min(bestEpisode, n);
     }
   }
-  return best;
+  return bestChapter ?? bestEpisode;
 }
 
 // ---------------------------------------------------------------------------
@@ -2252,6 +2344,8 @@ const RELATION_FIELDS: Record<string, string> = {
   relatives: "Relative",
   relative: "Relative",
   family: "Relative",
+  family_member: "Relative",
+  family_members: "Relative",
   spouse: "Spouse",
   husband: "Husband",
   wife: "Wife",
@@ -2265,10 +2359,13 @@ const RELATION_FIELDS: Record<string, string> = {
   rival: "Rival",
   lover: "Love Interest",
   partner: "Partner",
+  partners: "Partner",
   master: "Master",
   disciple: "Disciple",
+  disciples: "Disciple",
   teacher: "Teacher",
   student: "Student",
+  students: "Student",
 };
 
 /** Descriptor words that refine the field default ("[[X]] (father)" → Father). */
@@ -2335,20 +2432,29 @@ export function parseInfoboxRelations(wikitext: string): WikiRelation[] {
   const out: WikiRelation[] = [];
   const seen = new Set<string>();
 
-  for (const rawLine of wikitext.split(/\r?\n/)) {
+  const fields = wikitext
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/\|(?=\s*[A-Za-z][A-Za-z0-9_()\- ]{0,28}=)/g, "\n|")
+    .split(/\r?\n(?=\s*\||\s*}}|\s*==)/);
+  for (const rawLine of fields) {
     const line = rawLine.trim();
     if (!line.startsWith("|")) continue;
     const eq = line.indexOf("=");
     if (eq === -1) continue;
 
-    const key = line.slice(1, eq).trim().toLowerCase().replace(/[\s_-]+/g, "_");
+    const key = line
+      .slice(1, eq)
+      .trim()
+      .toLowerCase()
+      .replace(/\(s\)/g, "s")
+      .replace(/[\s_-]+/g, "_");
     const defaultType = RELATION_FIELDS[key];
     if (!defaultType) continue;
 
-    const value = line.slice(eq + 1);
+    const value = line.slice(eq + 1).split(/\n\s*}}/)[0];
     // Multiple targets in one field are separated by <br>, semicolons or
     // newlines; split before extracting links so per-target descriptors work.
-    const entries = value.split(/<br\s*\/?>|;\s|<\/p>/i);
+    const entries = value.split(/<br\s*\/?>|;\s|<\/p>|\r?\n/i);
 
     for (const entry of entries) {
       const links = [...entry.matchAll(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g)].map((m) =>
@@ -2398,8 +2504,9 @@ export async function fetchCharacterDebutChapter(
 
   const candidates = Array.from(new Set([name, ...aliases].filter(Boolean)));
   for (const title of candidates) {
-    const wt = await fetchWikitext(subdomain, title);
-    if (!wt) continue;
+    const raw = await fetchWikitext(subdomain, title);
+    if (!raw) continue;
+    const wt = await expandInfoboxTemplates(subdomain, raw);
     const chapter = parseDebutFromWikitext(wt);
     if (chapter !== null) {
       cacheSet(cacheKey, chapter, FANDOM_CACHE_TTL);

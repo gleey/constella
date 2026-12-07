@@ -12,7 +12,8 @@
 
 import { prisma } from "../src/lib/prisma";
 import { fetchMediaDetail } from "../src/lib/anilist";
-import { fetchCharacterWikitextSmart, cleanWikitextForLLM } from "../src/lib/fandom";
+import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, fetchCharacterImage } from "../src/lib/fandom";
+import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
 import { parseCharacterWikitext, type GeminiParsedCharacter, getGeminiModels, normalizeGeminiOutput } from "../src/lib/gemini";
 import { resolveCharacterName } from "../src/lib/name-resolution";
@@ -252,6 +253,13 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     }
 
     let parsed: GeminiParsedCharacter | null = null;
+    let sourcedDebut: number | null = null;
+    if (isBrokenImageUrl(dbChar.imageUrl)) {
+      const portrait = config.fandomWiki ? await fetchCharacterImage(config.fandomWiki, dbChar.name, dbChar.aliases) : null;
+      if (portrait) {
+        await prisma.character.update({ where: { id: dbChar.id }, data: { imageUrl: portrait } });
+      }
+    }
 
     // A. Try fetching real Fandom wikitext
     try {
@@ -262,6 +270,14 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         dbChar.aliases
       );
 
+      sourcedDebut = wikiRes ? parseDebutFromWikitext(wikiRes.wikitext) : null;
+      if (sourcedDebut !== null && sourcedDebut <= media.totalChapters) {
+        dbChar.introducedAtChapter = sourcedDebut;
+        dbChar.debutKnown = true;
+        await prisma.character.update({ where: { id: dbChar.id }, data: { introducedAtChapter: sourcedDebut, debutKnown: true } });
+      } else {
+        sourcedDebut = null;
+      }
       if (wikiRes && wikiRes.wikitext.length > 500) {
         const cleaned = cleanWikitextForLLM(wikiRes.wikitext, 12000);
         console.log(`[Fandom] Menemukan wikitext untuk "${wikiRes.title}" (${wikiRes.wikitext.length} chars, dibersihkan jadi ${cleaned.length} chars).`);
@@ -321,10 +337,10 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     if (!parsed) continue;
 
     // C. Update Character debut chapter
-    const introduced = Math.min(Math.max(1, parsed.introducedAtChapter || 1), media.totalChapters);
+    const introduced = sourcedDebut ?? (dbChar.debutKnown ? dbChar.introducedAtChapter : Math.min(Math.max(1, parsed.introducedAtChapter || 1), media.totalChapters));
     await prisma.character.update({
       where: { id: dbChar.id },
-      data: { introducedAtChapter: introduced },
+      data: { introducedAtChapter: introduced, ...(sourcedDebut !== null ? { debutKnown: true } : {}) },
     });
 
     // D. Upsert Descriptions
@@ -421,8 +437,9 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
 
         const targetCharId = resolveCharacterName(r.targetName, dbCharacters);
         if (!targetCharId || targetCharId === dbChar.id) continue;
+        const targetChar = dbCharacters.find((c) => c.id === targetCharId);
 
-        const vFrom = Math.max(1, r.validFrom || introduced);
+        const vFrom = Math.max(1, r.validFrom || introduced, introduced, targetChar?.introducedAtChapter ?? 1);
         const vUntil = r.validUntil !== null && r.validUntil > vFrom ? r.validUntil : null;
 
         try {
