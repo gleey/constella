@@ -32,11 +32,6 @@ const TIER_BADGE_STYLE = {
   tier1: "bg-slate-500/15 text-slate-300 border-slate-500/30",
 } as const;
 
-const TIER_DESCRIPTIONS = {
-  tier3: "Graph relasi karakter penuh tersedia. Geser chapter untuk mengeksplorasi aliansi, rivalitas, dan lineage tanpa spoiler.",
-  tier2: "Daftar karakter dan profil dasar tersedia, namun relasi antar karakter belum diekstrak/ditingkatkan.",
-  tier1: "Hanya metadata katalog dasar (judul, cover, genre, status rilis) dari AniList. Lore & relasi belum diisi.",
-} as const;
 
 function formatRelativeTime(isoString: string | null): string {
   if (!isoString) return "Belum pernah";
@@ -167,9 +162,6 @@ export default async function StatusPage() {
             <p className="text-sm text-white font-semibold">
               {formatRelativeTime(syncStatus.lastCatalogSync)}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              AniList + Fandom, tanpa AI. Update cover, chapter, karakter.
-            </p>
           </div>
 
           <div className="p-4 rounded-xl bg-[#111827] ring-1 ring-white/5">
@@ -192,9 +184,6 @@ export default async function StatusPage() {
             <p className="text-sm text-white font-semibold">
               {formatRelativeTime(syncStatus.lastLoreSync)}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              AI-powered (Gemini/Groq). Deskripsi, status, relasi, faksi.
-            </p>
           </div>
         </div>
 
@@ -211,12 +200,9 @@ export default async function StatusPage() {
                   TIER_BADGE_STYLE[tier as keyof typeof TIER_BADGE_STYLE]
                 }`}
               >
-                <div className="font-semibold text-white mb-1">
+                <div className="font-semibold text-white">
                   {TIER_LABELS[tier as keyof typeof TIER_LABELS]}
                 </div>
-                <p className="text-slate-300 leading-relaxed">
-                  {TIER_DESCRIPTIONS[tier as keyof typeof TIER_DESCRIPTIONS]}
-                </p>
               </div>
             ))}
           </div>
