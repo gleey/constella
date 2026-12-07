@@ -198,28 +198,41 @@ export async function GET(
     };
   });
 
-  // Dedupe: one line per unordered pair + relation type.
-  // Guards against A→B/B→A doubles so the canvas never draws 2 identical lines.
-  const seenPairs = new Set<string>();
+  // Dedupe: one edge per unordered pair — direction collapses because
+  // relationships are bidirectional in this UI (A→B and B→A are the same line).
+  // Specific lore types (Family, Enemy, Mentor, …) are preferred over the
+  // generic Ally/Rival/Friend so the label stays meaningful.
+  const GENERIC_REL = new Set(["ally", "rival", "friend"]);
+  const sorted = [...relationships].sort((a, b) =>
+    Number(GENERIC_REL.has(a.relationType.toLowerCase())) - Number(GENERIC_REL.has(b.relationType.toLowerCase()))
+  );
+  const pairIndex = new Map<string, number>();
   const edges: {
     id: string;
     source: string;
     target: string;
     relationType: string;
+    relationTypes: string[];
     isSensitive: boolean;
   }[] = [];
-  for (const r of relationships) {
+  for (const r of sorted) {
     if (r.sourceCharacterId === r.targetCharacterId) continue; // skip self-loops
     const a = r.sourceCharacterId < r.targetCharacterId ? r.sourceCharacterId : r.targetCharacterId;
     const b = r.sourceCharacterId < r.targetCharacterId ? r.targetCharacterId : r.sourceCharacterId;
-    const key = `${a}|${b}|${r.relationType}`;
-    if (seenPairs.has(key)) continue;
-    seenPairs.add(key);
+    const key = `${a}|${b}`;
+    const existing = pairIndex.get(key);
+    if (existing !== undefined) {
+      const types = edges[existing].relationTypes;
+      if (!types.includes(r.relationType)) types.push(r.relationType);
+      continue;
+    }
+    pairIndex.set(key, edges.length);
     edges.push({
       id: r.id,
       source: r.sourceCharacterId,
       target: r.targetCharacterId,
       relationType: r.relationType,
+      relationTypes: [r.relationType],
       isSensitive: r.isSensitive,
     });
   }

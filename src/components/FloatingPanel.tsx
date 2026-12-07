@@ -269,7 +269,6 @@ export default function FloatingPanel({
                   partner.factions?.find((f) => !f.isSensitive)?.factionId ??
                   partner.factions?.[0]?.factionId;
                 const pFac = pFacId ? factionMap.get(pFacId) : null;
-                const catColor = relationCategoryColor(edge.relationType);
 
                 return (
                   <button
@@ -305,26 +304,21 @@ export default function FloatingPanel({
                       </div>
                     </div>
 
-                    <div className="shrink-0 text-right">
-                      {edge.isSensitive ? (
+                    <div className="shrink-0 text-right space-y-1">
+                      {(edge.relationTypes?.length ? edge.relationTypes : [edge.relationType]).map((type) => (
                         <span
-                          className="px-2 py-0.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1"
-                          style={{ backgroundColor: `${catColor}1f`, color: catColor, boxShadow: `inset 0 0 0 1px ${catColor}55` }}
+                          key={type}
+                          className="block px-2 py-0.5 rounded-md text-[11px] font-semibold"
+                          style={{
+                            backgroundColor: `${relationCategoryColor(type)}1f`,
+                            color: relationCategoryColor(type),
+                            boxShadow: `inset 0 0 0 1px ${relationCategoryColor(type)}44`,
+                          }}
                         >
-                          {edge.relationType}
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-amber-400"
-                            title="Spoiler relation"
-                          />
+                          {type}
+                          {edge.isSensitive && type === edge.relationType ? " •" : ""}
                         </span>
-                      ) : (
-                        <span
-                          className="px-2 py-0.5 rounded-md text-[11px] font-semibold"
-                          style={{ backgroundColor: `${catColor}1f`, color: catColor, boxShadow: `inset 0 0 0 1px ${catColor}44` }}
-                        >
-                          {edge.relationType}
-                        </span>
-                      )}
+                      ))}
                     </div>
                   </button>
                 );

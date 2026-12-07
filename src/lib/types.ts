@@ -39,7 +39,10 @@ export interface GraphEdge {
   id: string;
   source: string;
   target: string;
+  /** Primary type shown on the line (specific lore type wins over generic). */
   relationType: string;
+  /** All active relation types on this pair, incl. asymmetric directions. */
+  relationTypes?: string[];
   isSensitive: boolean;
 }
 
