@@ -31,14 +31,17 @@ export function layoutChapterGraph(cy: Core, protagonistId: string | null): void
       node.position({ x: p.x - offset.x, y: p.y - offset.y });
     });
   }
+  // Isolated cast: compact grid so the graph doesn't balloon outward.
+  const CELL_X = 118;
+  const CELL_Y = 104;
   const bounds = connected.length ? connected.boundingBox({ includeLabels: true }) : null;
   const columns = Math.max(1, Math.ceil(Math.sqrt(isolated.length)));
-  const startX = bounds ? bounds.x2 + 280 : 0;
+  const startX = bounds ? bounds.x2 + 160 : 0;
   const startY = bounds ? bounds.y1 : 0;
   isolated.forEach((node, index) => {
-    node.position({ x: startX + (index % columns) * 205, y: startY + Math.floor(index / columns) * 185 });
+    node.position({ x: startX + (index % columns) * CELL_X, y: startY + Math.floor(index / columns) * CELL_Y });
   });
   if (isolated.length) {
-    cy.add({ data: { id: "__isolated_label__", label: "No relations at this chapter", isZoneLabel: true }, position: { x: startX + ((columns - 1) * 205) / 2, y: startY - 90 } });
+    cy.add({ data: { id: "__isolated_label__", label: "No relations at this chapter", isZoneLabel: true }, position: { x: startX + ((columns - 1) * CELL_X) / 2, y: startY - 70 } });
   }
 }
