@@ -46,6 +46,14 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
   const [notFoundError, setNotFoundError] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [chapter, setChapter] = useState(1);
+  // Honour ?chapter=N once, on mount — lets screenshots/links open a specific chapter.
+  const initialChapterApplied = useRef(false);
+  useEffect(() => {
+    if (initialChapterApplied.current) return;
+    initialChapterApplied.current = true;
+    const q = Number(new URLSearchParams(window.location.search).get("chapter"));
+    if (Number.isFinite(q) && q >= 1) setChapter(Math.floor(q));
+  }, []);
   const [data, setData] = useState<GraphResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -75,6 +83,7 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
         }
         const found: MediaHeader = await res.json();
         setMedia(found);
+        setChapter((c) => Math.min(found.totalChapters, Math.max(1, c)));
       } catch (e) {
         if ((e as { name?: string })?.name === "AbortError") return;
         console.error("Failed to load media info", e);
