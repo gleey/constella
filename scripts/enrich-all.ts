@@ -46,6 +46,10 @@ Provide accurate, lore-grounded structured character data for:
 Character: "${characterName}" from the series "${seriesTitle}" (Total chapters: ${totalChapters}).
 Other major characters in this series include: ${allKnownCharacters.join(", ")}.
 
+CRITICAL RULES:
+- Every description must be ABOUT "${characterName}" ONLY. NEVER copy or paraphrase another character's description.
+- If you do not know who "${characterName}" is in "${seriesTitle}", return an empty JSON object {} instead of inventing another character's lore.
+
 REQUIREMENTS:
 1. Provide 3 to 6 chronological story description phases across chapter arcs (validUntil is exclusive).
 2. Provide statuses across chapter arcs (Alive, Deceased, MIA, Imprisoned).
@@ -346,10 +350,19 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     // D. Upsert Descriptions
     if (parsed.descriptions && parsed.descriptions.length > 0) {
       await prisma.characterDescription.deleteMany({ where: { characterId: dbChar.id } });
+      let saved = 0;
       for (const desc of parsed.descriptions) {
         try {
           const vFrom = Math.max(1, desc.validFrom || introduced);
           const vUntil = desc.validUntil !== null && desc.validUntil > vFrom ? desc.validUntil : null;
+          // Guard against AI hallucination assigning another character's lore.
+          const startsWithOther = dbCharacters.some(o =>
+            o.id !== dbChar.id && desc.text.toLowerCase().startsWith(o.name.toLowerCase())
+          );
+          if (startsWithOther) {
+            console.log(`[DB] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain).`);
+            continue;
+          }
           validateTemporalBounds(vFrom, vUntil);
           await prisma.characterDescription.create({
             data: {
@@ -360,11 +373,12 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
               isSensitive: Boolean(desc.isSensitive),
             },
           });
+          saved++;
         } catch {
           // ignore temporal validation formatting quirk
         }
       }
-      console.log(`[DB] ${parsed.descriptions.length} fase deskripsi disimpan untuk ${dbChar.name}.`);
+      console.log(`[DB] ${saved} fase deskripsi disimpan untuk ${dbChar.name}.`);
     }
 
     // E. Upsert Statuses

@@ -569,6 +569,10 @@ Provide accurate, lore-grounded structured character data for:
 Character: "${characterName}" from the series "${seriesTitle}" (Total chapters: ${totalChapters}).
 Other major characters in this series include: ${allKnownCharacters.slice(0, 15).join(", ")}.
 
+CRITICAL RULES:
+- Every description must be ABOUT "${characterName}" ONLY. NEVER copy or paraphrase another character's description.
+- If you do not know who "${characterName}" is in "${seriesTitle}", return an empty JSON object {} instead of inventing another character's lore.
+
 REQUIREMENTS:
 1. Provide 3 to 6 chronological story description phases across chapter arcs (validUntil is exclusive).
 2. Provide statuses across chapter arcs (Alive, Deceased, MIA, Imprisoned).
@@ -970,6 +974,15 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
           for (const d of parsed.descriptions) {
             const vFrom = Math.max(1, d.validFrom || introduced);
             const vUntil = d.validUntil !== null && d.validUntil > vFrom ? d.validUntil : null;
+            // Guard against AI hallucination assigning another character's lore:
+            // reject descriptions that explicitly start with a different character's full name.
+            const startsWithOther = dbCharacters.some(o =>
+              o.id !== dbChar.id && d.text.toLowerCase().startsWith(o.name.toLowerCase())
+            );
+            if (startsWithOther) {
+              addLog(`[Lore Sync] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain).`);
+              continue;
+            }
             try {
               validateTemporalBounds(vFrom, vUntil);
               await prisma.characterDescription.create({
