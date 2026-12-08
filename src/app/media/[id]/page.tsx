@@ -45,15 +45,13 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
   const [media, setMedia] = useState<MediaHeader | null>(null);
   const [notFoundError, setNotFoundError] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [chapter, setChapter] = useState(1);
-  // Honour ?chapter=N once, on mount — lets screenshots/links open a specific chapter.
-  const initialChapterApplied = useRef(false);
-  useEffect(() => {
-    if (initialChapterApplied.current) return;
-    initialChapterApplied.current = true;
+  // Honour ?chapter=N as the initial chapter — lets links/tools open a specific
+  // chapter directly. Lazy initializer runs only in the browser.
+  const [chapter, setChapter] = useState<number>(() => {
+    if (typeof window === "undefined") return 1;
     const q = Number(new URLSearchParams(window.location.search).get("chapter"));
-    if (Number.isFinite(q) && q >= 1) setChapter(Math.floor(q));
-  }, []);
+    return Number.isFinite(q) && q >= 1 ? Math.floor(q) : 1;
+  });
   const [data, setData] = useState<GraphResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
