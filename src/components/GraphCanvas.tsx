@@ -197,9 +197,9 @@ export default function GraphCanvas({
           color: mcColor,
           hasImage: Boolean(
             mcNode.imageUrl &&
-              (mcNode.imageUrl.startsWith("http://") ||
-                mcNode.imageUrl.startsWith("https://") ||
-                mcNode.imageUrl.startsWith("/")),
+            (mcNode.imageUrl.startsWith("http://") ||
+              mcNode.imageUrl.startsWith("https://") ||
+              mcNode.imageUrl.startsWith("/")),
           ),
           imageUrl: mcNode.imageUrl || undefined,
           isCharacter: true,
@@ -277,9 +277,9 @@ export default function GraphCanvas({
             unknownDebut: facId === UNKNOWN_DEBUT_ID,
             hasImage: Boolean(
               node.imageUrl &&
-                (node.imageUrl.startsWith("http://") ||
-                  node.imageUrl.startsWith("https://") ||
-                  node.imageUrl.startsWith("/")),
+              (node.imageUrl.startsWith("http://") ||
+                node.imageUrl.startsWith("https://") ||
+                node.imageUrl.startsWith("/")),
             ),
             imageUrl: node.imageUrl || undefined,
             isCharacter: true,
@@ -367,200 +367,200 @@ export default function GraphCanvas({
       cy = cytoscape({
         container,
         elements: safeElements,
-      style: [
-        // Character nodes
-        {
-          selector: "node[?isCharacter]",
-          style: {
-            "background-color": "#1e293b",
-            shape: "ellipse",
-            label: "data(label)",
-            color: "#f8fafc",
-            "font-size": "11px",
-            "font-weight": "bold",
-            "text-valign": "bottom",
-            "text-margin-y": 6,
-            "text-wrap": "wrap",
-            "text-max-width": "110px",
-            width: 52,
-            height: 52,
-            "border-width": 3,
-            "border-color": "data(color)",
-            "text-background-color": "#090d16",
-            "text-background-opacity": 0.9,
-            "text-background-padding": "3px",
-            "text-background-shape": "roundrectangle",
-            "text-border-opacity": 0.4,
-            "text-border-width": 1,
-            "text-border-color": "data(color)",
+        style: [
+          // Character nodes
+          {
+            selector: "node[?isCharacter]",
+            style: {
+              "background-color": "#1e293b",
+              shape: "ellipse",
+              label: "data(label)",
+              color: "#f8fafc",
+              "font-size": "11px",
+              "font-weight": "bold",
+              "text-valign": "bottom",
+              "text-margin-y": 6,
+              "text-wrap": "wrap",
+              "text-max-width": "110px",
+              width: 52,
+              height: 52,
+              "border-width": 3,
+              "border-color": "data(color)",
+              "text-background-color": "#090d16",
+              "text-background-opacity": 0.9,
+              "text-background-padding": "3px",
+              "text-background-shape": "roundrectangle",
+              "text-border-opacity": 0.4,
+              "text-border-width": 1,
+              "text-border-color": "data(color)",
+            },
           },
-        },
-        // Character nodes with valid image
-        {
-          selector: "node[?hasImage]",
-          style: {
-            "background-image": "data(imageUrl)",
-            "background-fit": "cover",
-            "background-clip": "node",
+          // Character nodes with valid image
+          {
+            selector: "node[?hasImage]",
+            style: {
+              "background-image": "data(imageUrl)",
+              "background-fit": "cover",
+              "background-clip": "node",
+            },
           },
-        },
-        // Debut-unknown characters: dashed grey outline so the "unknown" box
-        // reads instantly, without hiding the node or its relations.
-        {
-          selector: "node[?unknownDebut]",
-          style: {
-            "border-style": "dashed",
-            "border-width": 2,
-            "border-color": "#64748b",
-            opacity: 0.9,
+          // Debut-unknown characters: dashed grey outline so the "unknown" box
+          // reads instantly, without hiding the node or its relations.
+          {
+            selector: "node[?unknownDebut]",
+            style: {
+              "border-style": "dashed",
+              "border-width": 2,
+              "border-color": "#64748b",
+              opacity: 0.9,
+            },
           },
-        },
-        // Sector label for the "Debut unknown" group.
-        {
-          selector: "node[?isZoneLabel]",
-          style: {
-            label: "data(label)",
-            color: "#94a3b8",
-            "font-size": "11px",
-            "font-style": "italic",
-            "font-weight": "bold",
-            "text-background-opacity": 0,
-            "background-opacity": 0,
-            "border-width": 0,
-            width: 1,
-            height: 1,
+          // Sector label for the "Debut unknown" group.
+          {
+            selector: "node[?isZoneLabel]",
+            style: {
+              label: "data(label)",
+              color: "#94a3b8",
+              "font-size": "11px",
+              "font-style": "italic",
+              "font-weight": "bold",
+              "text-background-opacity": 0,
+              "background-opacity": 0,
+              "border-width": 0,
+              width: 1,
+              height: 1,
+            },
           },
-        },
-        // Main Character node special highlight
-        {
-          selector: "node[?isMainCharacter]",
-          style: {
-            width: 62,
-            height: 62,
-            "border-width": 4,
-            "border-color": "#fbbf24", // Golden halo for Protagonist
-            "underlay-color": "#fbbf24",
-            "underlay-padding": 8,
-            "underlay-opacity": 0.25,
-            "font-size": "12px",
-            "font-weight": "bold",
+          // Main Character node special highlight
+          {
+            selector: "node[?isMainCharacter]",
+            style: {
+              width: 62,
+              height: 62,
+              "border-width": 4,
+              "border-color": "#fbbf24", // Golden halo for Protagonist
+              "underlay-color": "#fbbf24",
+              "underlay-padding": 8,
+              "underlay-opacity": 0.25,
+              "font-size": "12px",
+              "font-weight": "bold",
+            },
           },
-        },
-        {
-          selector: "node.selected",
-          style: {
-            width: 88,
-            height: 88,
-            "border-width": 6,
-            "border-color": "#38bdf8",
-            "underlay-color": "#38bdf8",
-            "underlay-padding": 14,
-            "underlay-opacity": 0.45,
-            color: "#7dd3fc",
-            "font-size": "13px",
-            "z-index": 30,
+          {
+            selector: "node.selected",
+            style: {
+              width: 88,
+              height: 88,
+              "border-width": 6,
+              "border-color": "#38bdf8",
+              "underlay-color": "#38bdf8",
+              "underlay-padding": 14,
+              "underlay-opacity": 0.45,
+              color: "#7dd3fc",
+              "font-size": "13px",
+              "z-index": 30,
+            },
           },
-        },
-        {
-          selector: "node.highlighted",
-          style: {
-            width: 64,
-            height: 64,
-            "border-width": 5,
-            "border-color": "#f59e0b",
-            "underlay-color": "#f59e0b",
-            "underlay-padding": 8,
-            "underlay-opacity": 0.45,
+          {
+            selector: "node.highlighted",
+            style: {
+              width: 64,
+              height: 64,
+              "border-width": 5,
+              "border-color": "#f59e0b",
+              "underlay-color": "#f59e0b",
+              "underlay-padding": 8,
+              "underlay-opacity": 0.45,
+            },
           },
-        },
-        // Relationship edges — coloured by relation category (family / friend /
-        // enemy / other). Label disembunyikan agar tidak menimpa node; muncul
-        // hanya saat node/edge dipilih (lihat selector di bawah).
-        {
-          selector: "edge",
-          style: {
-            width: 1.8,
-            opacity: 0.14,
-            "line-color": "data(color)",
-            "curve-style": "unbundled-bezier",
-            // Match the exact node-center quadratic bezier math in edgeBend(),
-            // and recompute whenever any node is dragged.
-            "edge-distances": "node-position",
-            "control-point-weights": 0.5,
-            "control-point-distances": "data(bend)" as unknown as number,
-            "target-arrow-shape": "triangle",
-            "target-arrow-color": "data(color)",
-            "arrow-scale": 0.75,
+          // Relationship edges — coloured by relation category (family / friend /
+          // enemy / other). Label disembunyikan agar tidak menimpa node; muncul
+          // hanya saat node/edge dipilih (lihat selector di bawah).
+          {
+            selector: "edge",
+            style: {
+              width: 1.8,
+              opacity: 0.08,
+              "line-color": "data(color)",
+              "curve-style": "unbundled-bezier",
+              // Match the exact node-center quadratic bezier math in edgeBend(),
+              // and recompute whenever any node is dragged.
+              "edge-distances": "node-position",
+              "control-point-weights": 0.5,
+              "control-point-distances": "data(bend)" as unknown as number,
+              "target-arrow-shape": "triangle",
+              "target-arrow-color": "data(color)",
+              "arrow-scale": 0.75,
+            },
           },
-        },
-        {
-          selector: "edge[?sensitive]",
-          style: {
-            "line-style": "dashed",
-            "line-dash-pattern": [6, 4],
-            opacity: 0.1,
+          {
+            selector: "edge[?sensitive]",
+            style: {
+              "line-style": "dashed",
+              "line-dash-pattern": [6, 4],
+              opacity: 0.1,
+            },
           },
-        },
-        {
-          selector: "edge.highlighted, edge:selected",
-          style: {
-            width: 4.5,
-            opacity: 1,
-            "line-color": "data(color)",
-            "target-arrow-color": "data(color)",
-            "arrow-scale": 1.1,
-            "z-index": 20,
-            label: "data(label)",
-            "font-size": "11px",
-            "font-weight": 700,
-            color: "#f1f5f9",
-            "text-background-color": "#090d16",
-            "text-background-opacity": 0.95,
-            "text-background-padding": "4px",
-            "text-background-shape": "roundrectangle",
-            "text-rotation": "autorotate",
+          {
+            selector: "edge.highlighted, edge:selected",
+            style: {
+              width: 4.5,
+              opacity: 1,
+              "line-color": "data(color)",
+              "target-arrow-color": "data(color)",
+              "arrow-scale": 1.1,
+              "z-index": 20,
+              label: "data(label)",
+              "font-size": "11px",
+              "font-weight": 700,
+              color: "#f1f5f9",
+              "text-background-color": "#090d16",
+              "text-background-opacity": 0.95,
+              "text-background-padding": "4px",
+              "text-background-shape": "roundrectangle",
+              "text-rotation": "autorotate",
+            },
           },
-        },
-      ],
-      layout: { name: "preset" },
-      userZoomingEnabled: true,
-      userPanningEnabled: true,
-      boxSelectionEnabled: false,
-      minZoom: 0.15,
-      maxZoom: 2.5,
-    });
-
-    layoutChapterGraph(cy, mainCharId);
-
-    // ── 5. Fit & center pada protagonist ──────────────────────────────────
-    fitGraph(cy);
-
-    // Refit when the viewport changes (phone rotation, browser chrome, panel
-    // open/close) so the graph never stays clipped at a stale zoom level.
-    observer = new ResizeObserver(() => {
-      cancelAnimationFrame(refitFrame);
-      refitFrame = requestAnimationFrame(() => {
-        cy.resize();
-        fitGraph(cy);
+        ],
+        layout: { name: "preset" },
+        userZoomingEnabled: true,
+        userPanningEnabled: true,
+        boxSelectionEnabled: false,
+        minZoom: 0.15,
+        maxZoom: 2.5,
       });
-    });
-    observer.observe(container);
 
-    // ── 6. Events ────────────────────────────────────────────────────────
-    cy.on("tap", "node[?isCharacter]", (evt) => {
-      onNodeClickRef.current(evt.target.id());
-    });
+      layoutChapterGraph(cy, mainCharId);
 
-    cy.on("position", "node[?isCharacter]", () => {
-      if (rerouteFrame) return;
-      rerouteFrame = requestAnimationFrame(() => {
-        rerouteFrame = 0;
-        rerouteEdges(cy);
+      // ── 5. Fit & center pada protagonist ──────────────────────────────────
+      fitGraph(cy);
+
+      // Refit when the viewport changes (phone rotation, browser chrome, panel
+      // open/close) so the graph never stays clipped at a stale zoom level.
+      observer = new ResizeObserver(() => {
+        cancelAnimationFrame(refitFrame);
+        refitFrame = requestAnimationFrame(() => {
+          cy.resize();
+          fitGraph(cy);
+        });
       });
-    });
-    rerouteEdges(cy);
+      observer.observe(container);
 
-    cyRef.current = cy;
+      // ── 6. Events ────────────────────────────────────────────────────────
+      cy.on("tap", "node[?isCharacter]", (evt) => {
+        onNodeClickRef.current(evt.target.id());
+      });
+
+      cy.on("position", "node[?isCharacter]", () => {
+        if (rerouteFrame) return;
+        rerouteFrame = requestAnimationFrame(() => {
+          rerouteFrame = 0;
+          rerouteEdges(cy);
+        });
+      });
+      rerouteEdges(cy);
+
+      cyRef.current = cy;
     } catch (err) {
       console.error("Cytoscape init failed:", err);
       const message = err instanceof Error ? err.message : String(err);
