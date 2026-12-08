@@ -90,6 +90,8 @@ CRITICAL RULES:
    - Every relationship MUST use a specific, meaningful, lore-accurate relationship type.
    - ACCEPTABLE TYPES: "Enemy", "Rival", "Partner", "Love Interest", "Husband / Wife", "Friend", "Father / Son", "Mother / Son", "Brother / Sister", "Master / Disciple", "Subordinate", "Superior", "Sworn Brother", "Contractor", "Guild Member", "Allies".
    - STRICT PROHIBITION: NEVER use generic labels like "Connected", "Related", "Known", or "Associate".
+   - Extract EVERY relationship the character canonically has with another named character from this wikitext — including minor or brief ones. Under-extraction is worse than a slightly imperfect chapter bound.
+   - When an exact chapter is unknown, estimate from story arcs and pacing. An approximate validFrom is acceptable and far better than omitting a real relationship.
    - Capture temporal changes in relationships (e.g. "Stranger" -> "Rival" -> "Ally" -> "Love Interest").
 6. "statuses":
    - Allowed values: "Alive", "Deceased", "Imprisoned", "MIA", "Unknown".

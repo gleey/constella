@@ -26,6 +26,7 @@ export interface GraphNode {
   name: string;
   imageUrl: string;
   debutChapter?: number;
+  lastAppearanceChapter?: number | null;
   /** true = debutChapter is sourced; false = fabricated estimate, shown as unknown. */
   debutKnown?: boolean;
   /** true = this is the series protagonist (golden node, centered). */

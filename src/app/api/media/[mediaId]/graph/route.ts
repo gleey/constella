@@ -49,8 +49,11 @@ export async function GET(
     );
   }
 
-  // ── Layer 1: Factions, Characters & All-series degree in parallel ────
-  const [factions, characters] = await Promise.all([
+  // ── Layer 1: Factions, Characters, statuses & all-series degree ──────
+  // Statuses are read unfiltered: besides the status shown at chapter N they
+  // carry the chapter a character died, which is what removes them from every
+  // later chapter.
+  const [factions, characters, allStatuses] = await Promise.all([
     prisma.faction.findMany({
       where: { mediaId, ...factionVisibleAt(chapter) },
       select: { id: true, name: true, colorHex: true },
@@ -63,13 +66,45 @@ export async function GET(
         aliases: true,
         imageUrl: true,
         introducedAtChapter: true,
+        lastAppearanceChapter: true,
         debutKnown: true,
         isProtagonist: true,
       },
     }),
+    prisma.characterStatus.findMany({
+      where: { character: { mediaId } },
+      orderBy: temporalOrderBy,
+      select: { characterId: true, status: true, validFrom: true, validUntil: true, isSensitive: true },
+    }),
   ]);
 
-  if (characters.length === 0) {
+  const isDeceased = (status: string) =>
+    /deceased|dead|killed|mati/i.test(status);
+
+  /** chapter a character dies at, from its first "Deceased" status row. */
+  const deathChapterByChar = new Map<string, number>();
+  for (const s of allStatuses) {
+    if (!isDeceased(s.status)) continue;
+    const prev = deathChapterByChar.get(s.characterId);
+    if (prev === undefined || s.validFrom < prev) deathChapterByChar.set(s.characterId, s.validFrom);
+  }
+
+  // A character who died at chapter D is gone from chapter D+1 onwards (and
+  // returns if a later status overwrites "Deceased", e.g. resurrection).
+  const visibleCharacters = characters.filter((c) => {
+    const death = deathChapterByChar.get(c.id);
+    if (death === undefined || chapter <= death) return true;
+    return allStatuses.some(
+      (s) =>
+        s.characterId === c.id &&
+        s.validFrom > death &&
+        s.validFrom <= chapter &&
+        !isDeceased(s.status) &&
+        (s.validUntil === null || s.validUntil > chapter),
+    );
+  });
+
+  if (visibleCharacters.length === 0) {
     return NextResponse.json(
       {
         mediaId,
@@ -89,14 +124,14 @@ export async function GET(
   }
 
   const factionIds = new Set(factions.map((f) => f.id));
-  const characterIds = new Set(characters.map((c) => c.id));
+  const characterIds = new Set(visibleCharacters.map((c) => c.id));
   const characterIdList = [...characterIds];
 
   // ── Cross-series reuse + character details + edges in parallel ───────
   const mediaRelations = normalizeRelations(media.relations);
   const relatedIds = [...(await relatedMediaIds(mediaRelations)).values()];
 
-  const [relatedChars, allDescs, allStatuses, allMemberships, relationships] = await Promise.all([
+  const [relatedChars, allDescs, allMemberships, relationships] = await Promise.all([
     relatedIds.length > 0
       ? prisma.character.findMany({
           where: { mediaId: { in: relatedIds } },
@@ -110,14 +145,6 @@ export async function GET(
       },
       orderBy: temporalOrderBy,
       select: { characterId: true, text: true, isSensitive: true },
-    }),
-    prisma.characterStatus.findMany({
-      where: {
-        characterId: { in: characterIdList },
-        ...temporalFilter(chapter),
-      },
-      orderBy: temporalOrderBy,
-      select: { characterId: true, status: true, isSensitive: true },
     }),
     factionIds.size > 0
       ? prisma.factionMembership.findMany({
@@ -147,7 +174,7 @@ export async function GET(
   ]);
 
   // Only source-assigned protagonists qualify; degree does not establish narrative role.
-  const protagonist = [...characters]
+  const protagonist = [...visibleCharacters]
     .filter((character) => character.isProtagonist)
     .sort((a, b) => a.introducedAtChapter - b.introducedAtChapter || a.name.localeCompare(b.name))[0] ?? null;
 
@@ -159,12 +186,13 @@ export async function GET(
     }
   }
 
-  // ── Statuses: deterministic pick per character ───────────────────────
+  // ── Statuses: deterministic pick per character, active at this chapter ──
   const statusByChar = new Map<string, { status: string; isSensitive: boolean }>();
   for (const s of allStatuses) {
-    if (!statusByChar.has(s.characterId)) {
-      statusByChar.set(s.characterId, { status: s.status, isSensitive: s.isSensitive });
-    }
+    if (statusByChar.has(s.characterId)) continue;
+    if (s.validFrom > chapter) continue;
+    if (s.validUntil !== null && s.validUntil <= chapter) continue;
+    statusByChar.set(s.characterId, { status: s.status, isSensitive: s.isSensitive });
   }
 
   // ── Faction memberships per character ────────────────────────────────
@@ -180,7 +208,7 @@ export async function GET(
   }
 
   // ── Build nodes ──────────────────────────────────────────────────────
-  const nodes = characters.map((c) => {
+  const nodes = visibleCharacters.map((c) => {
     const factions = membershipsByChar.get(c.id) ?? [];
     const status = statusByChar.get(c.id) ?? null;
     const description = descByChar.get(c.id) ?? null;
@@ -190,6 +218,7 @@ export async function GET(
       name: c.name,
       imageUrl: c.imageUrl,
       debutChapter: cross ? Math.min(c.introducedAtChapter, cross.chapter) : c.introducedAtChapter,
+      lastAppearanceChapter: c.lastAppearanceChapter ?? null,
       debutKnown: c.debutKnown || (cross?.known ?? false),
       isProtagonist: c.isProtagonist,
       status,

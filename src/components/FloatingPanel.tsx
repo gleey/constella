@@ -98,21 +98,31 @@ export default function FloatingPanel({
               {node.name}
             </h2>
 
-            {/* Debut chapter badge — "unknown" bila chapter debut belum terverifikasi */}
+            {/* Debut chapter badge & Last appearance */}
             {node.debutKnown === false ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-500/10 text-slate-300 ring-1 ring-dashed ring-slate-500/40">
                   Debut: unknown
                 </span>
+                {node.lastAppearanceChapter && (
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/25">
+                    Last Appeared: Chapter {node.lastAppearanceChapter}
+                  </span>
+                )}
               </div>
             ) : (
-              node.debutChapter && (
-                <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {node.debutChapter && (
                   <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sky-500/10 text-sky-300 ring-1 ring-sky-500/25">
                     First Appeared: Chapter {node.debutChapter}
                   </span>
-                </div>
-              )
+                )}
+                {node.lastAppearanceChapter && (
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/25">
+                    Last Appeared: Chapter {node.lastAppearanceChapter}
+                  </span>
+                )}
+              </div>
             )}
 
             {/* Status pill */}
@@ -183,6 +193,15 @@ export default function FloatingPanel({
                   </span>
                 </div>
               )
+            )}
+
+            {node.lastAppearanceChapter && (
+              <div className="mb-2.5 pb-2.5 border-b border-white/5 text-[11px] text-slate-400 flex items-center justify-between">
+                <span>Last appearance:</span>
+                <span className="font-semibold text-amber-300">
+                  Chapter {node.lastAppearanceChapter}
+                </span>
+              </div>
             )}
 
             {node.description ? (

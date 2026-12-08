@@ -21,7 +21,8 @@ import {
   fetchFandomCategoryCharacters,
   parseInfoboxRelations,
   parseDebutFromWikitext,
-  fetchCharacterDebutChapter,
+  parseLastAppearanceFromWikitext,
+  fetchCharacterTimeline,
   type WikiRelation,
 } from "./fandom";
 import { parseCharacterWikitext, type GeminiParsedCharacter, normalizeGeminiOutput, getGeminiModels } from "./gemini";
@@ -334,12 +335,13 @@ async function runCatalogSync(targetAnilistId?: number) {
       // AniList romanization variants like "Dok-Ja Kim" duplicating "Kim Dokja").
       const dbChars = await prisma.character.findMany({
         where: { mediaId: media.id },
-        select: { id: true, name: true, aliases: true, imageUrl: true, introducedAtChapter: true, debutKnown: true, isProtagonist: true },
+        select: { id: true, name: true, aliases: true, imageUrl: true, introducedAtChapter: true, lastAppearanceChapter: true, debutKnown: true, isProtagonist: true },
       });
 
       // Resolve missing portraits + debut chapters in parallel BEFORE the DB loop.
       const resolvedImages: (string | null)[] = new Array(charactersToSync.length).fill(null);
       const resolvedDebuts: (number | null)[] = new Array(charactersToSync.length).fill(null);
+      const resolvedLastAppearances: (number | null)[] = new Array(charactersToSync.length).fill(null);
       const existingByCandIdx = charactersToSync.map((c) => {
         const exact = dbChars.find((d) => d.name === c.name) ?? null;
         if (exact) return exact;
@@ -356,20 +358,25 @@ async function runCatalogSync(targetAnilistId?: number) {
               return needImg ? fetchCharacterImage(wikiSubdomain, c.name, c.aliases) : Promise.resolve(null);
             })
           );
-          const debutResults = await Promise.allSettled(
-            batch.map((c, j) => {
-              const ex = existingByCandIdx[i + j];
-              return !ex?.debutKnown
-                ? fetchCharacterDebutChapter(wikiSubdomain, c.name, c.aliases)
-                : Promise.resolve(null);
-            })
+          // Re-read the timeline even when `debutKnown` is already true: a
+          // wrong value written by an older parser would otherwise never be
+          // corrected, and `lastAppearanceChapter` is usually still missing.
+          // ponytail: one cached wikitext fetch per character per TTL.
+          const timelineResults = await Promise.allSettled(
+            batch.map((c) => fetchCharacterTimeline(wikiSubdomain, c.name, c.aliases)),
           );
           imgResults.forEach((r, j) => {
             if (r.status === "fulfilled" && r.value) resolvedImages[i + j] = r.value;
           });
-          debutResults.forEach((r, j) => {
-            if (r.status === "fulfilled" && typeof r.value === "number" && r.value >= 1 && r.value <= totalChapters) {
-              resolvedDebuts[i + j] = r.value;
+          timelineResults.forEach((r, j) => {
+            if (r.status === "fulfilled" && r.value && typeof r.value === "object") {
+              const res = r.value as { debut: number | null; lastAppearance: number | null };
+              if (typeof res.debut === "number" && res.debut >= 1 && res.debut <= totalChapters) {
+                resolvedDebuts[i + j] = res.debut;
+              }
+              if (typeof res.lastAppearance === "number" && res.lastAppearance >= 1 && res.lastAppearance <= totalChapters) {
+                resolvedLastAppearances[i + j] = res.lastAppearance;
+              }
             }
           });
         }
@@ -432,11 +439,16 @@ async function runCatalogSync(targetAnilistId?: number) {
             : existing.debutKnown
               ? existing.introducedAtChapter
               : Math.max(1, Math.min(estimatedIntro, totalChapters));
+          const nextLastAppearance =
+            resolvedLastAppearances[idx] !== null
+              ? resolvedLastAppearances[idx]
+              : existing.lastAppearanceChapter;
           const nextProto = primaryMainName !== null ? isPrimaryMain : existing.isProtagonist;
           if (
             nextImage !== existing.imageUrl ||
             nextAliases.length !== existing.aliases.length ||
             nextIntro !== existing.introducedAtChapter ||
+            nextLastAppearance !== existing.lastAppearanceChapter ||
             nextDebutKnown !== existing.debutKnown ||
             nextProto !== existing.isProtagonist
           ) {
@@ -446,6 +458,7 @@ async function runCatalogSync(targetAnilistId?: number) {
                 imageUrl: nextImage,
                 aliases: nextAliases,
                 introducedAtChapter: nextIntro,
+                lastAppearanceChapter: nextLastAppearance,
                 debutKnown: nextDebutKnown,
                 isProtagonist: nextProto,
               },
@@ -453,6 +466,7 @@ async function runCatalogSync(targetAnilistId?: number) {
             existing.imageUrl = nextImage;
             existing.aliases = nextAliases;
             existing.introducedAtChapter = nextIntro;
+            existing.lastAppearanceChapter = nextLastAppearance;
             existing.debutKnown = nextDebutKnown;
             existing.isProtagonist = nextProto;
           }
@@ -464,6 +478,7 @@ async function runCatalogSync(targetAnilistId?: number) {
               aliases: c.aliases,
               imageUrl: finalImage || "",
               introducedAtChapter: estimatedIntro,
+              lastAppearanceChapter: resolvedLastAppearances[idx] ?? null,
               debutKnown: verifiedDebut !== null,
               isProtagonist: isPrimaryMain,
             },
@@ -474,6 +489,7 @@ async function runCatalogSync(targetAnilistId?: number) {
             aliases: created.aliases,
             imageUrl: created.imageUrl,
             introducedAtChapter: created.introducedAtChapter,
+            lastAppearanceChapter: created.lastAppearanceChapter,
             debutKnown: created.debutKnown,
             isProtagonist: created.isProtagonist,
           });
@@ -572,6 +588,12 @@ Other major characters in this series include: ${allKnownCharacters.slice(0, 15)
 CRITICAL RULES:
 - Every description must be ABOUT "${characterName}" ONLY. NEVER copy or paraphrase another character's description.
 - If you do not know who "${characterName}" is in "${seriesTitle}", return an empty JSON object {} instead of inventing another character's lore.
+
+EXTRACTION GUIDELINES (be generous, not minimal):
+- Extract everything you genuinely know about this character. Under-extraction is worse than having slightly imperfect bounds; more relationships and description phases are always preferred when they are real.
+- When exact chapter numbers are unknown, estimate from story arcs and pacing. Approximate chapter numbers are acceptable and far better than omitting a real relationship, status, or description.
+- Every relationship the character canonically has with another named character in this series belongs in "relationships" — do not drop one just because it is minor or brief.
+- Use the full chapter range 1-${totalChapters}. Spread phases and relationships across the arcs where they actually apply.
 
 REQUIREMENTS:
 1. Provide 3 to 6 chronological story description phases across chapter arcs (validUntil is exclusive).
@@ -928,6 +950,8 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
 
         const sourcedDebut = wikiRes ? parseDebutFromWikitext(wikiRes.wikitext) : null;
         const verifiedDebut = sourcedDebut !== null && sourcedDebut <= media.totalChapters ? sourcedDebut : null;
+        const sourcedLast = wikiRes ? parseLastAppearanceFromWikitext(wikiRes.wikitext) : null;
+        const verifiedLast = sourcedLast !== null && sourcedLast <= media.totalChapters ? sourcedLast : null;
         const introduced = verifiedDebut ?? (parsed
           ? Math.min(Math.max(1, parsed.introducedAtChapter || 1), media.totalChapters)
           : dbChar.introducedAtChapter);
@@ -954,7 +978,19 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
 
         if (!parsed) {
           // No LLM parse, but the infobox still gave us real relations — write
-          // those rather than skipping the character entirely.
+          // those rather than skipping the character entirely. The infobox
+          // timeline is written here too so it isn't gated behind AI output.
+          if (verifiedDebut !== null || verifiedLast !== null) {
+            await prisma.character.update({
+              where: { id: dbChar.id },
+              data: {
+                ...(verifiedDebut !== null
+                  ? { introducedAtChapter: verifiedDebut, debutKnown: true }
+                  : {}),
+                ...(verifiedLast !== null ? { lastAppearanceChapter: verifiedLast } : {}),
+              },
+            });
+          }
           if (infoboxRelations.length > 0) {
             const written = await saveRelationships(dbChar.id, infoboxRelations, dbChar.introducedAtChapter);
             addLog(`${dbChar.name}: ${written} relasi infobox (tanpa parse LLM).`);
@@ -962,10 +998,14 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
           continue;
         }
 
-        // Save debut chapter
+        // Save debut chapter + last appearance
         await prisma.character.update({
           where: { id: dbChar.id },
-          data: { introducedAtChapter: introduced, ...(verifiedDebut !== null ? { debutKnown: true } : {}) },
+          data: {
+            introducedAtChapter: introduced,
+            ...(verifiedDebut !== null ? { debutKnown: true } : {}),
+            ...(verifiedLast !== null ? { lastAppearanceChapter: verifiedLast } : {}),
+          },
         });
 
         // Save Descriptions

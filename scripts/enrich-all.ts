@@ -12,7 +12,7 @@
 
 import { prisma } from "../src/lib/prisma";
 import { fetchMediaDetail } from "../src/lib/anilist";
-import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, fetchCharacterImage } from "../src/lib/fandom";
+import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage } from "../src/lib/fandom";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
 import { parseCharacterWikitext, type GeminiParsedCharacter, getGeminiModels, normalizeGeminiOutput } from "../src/lib/gemini";
@@ -49,6 +49,12 @@ Other major characters in this series include: ${allKnownCharacters.join(", ")}.
 CRITICAL RULES:
 - Every description must be ABOUT "${characterName}" ONLY. NEVER copy or paraphrase another character's description.
 - If you do not know who "${characterName}" is in "${seriesTitle}", return an empty JSON object {} instead of inventing another character's lore.
+
+EXTRACTION GUIDELINES (be generous, not minimal):
+- Extract everything you genuinely know about this character. Under-extraction is worse than having slightly imperfect bounds; more relationships and description phases are always preferred when they are real.
+- When exact chapter numbers are unknown, estimate from story arcs and pacing. Approximate chapter numbers are acceptable and far better than omitting a real relationship, status, or description.
+- Every relationship the character canonically has with another named character in this series belongs in "relationships" — do not drop one just because it is minor or brief.
+- Use the full chapter range 1-${totalChapters}. Spread phases and relationships across the arcs where they actually apply.
 
 REQUIREMENTS:
 1. Provide 3 to 6 chronological story description phases across chapter arcs (validUntil is exclusive).
@@ -258,6 +264,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
 
     let parsed: GeminiParsedCharacter | null = null;
     let sourcedDebut: number | null = null;
+    let sourcedLast: number | null = null;
     if (isBrokenImageUrl(dbChar.imageUrl)) {
       const portrait = config.fandomWiki ? await fetchCharacterImage(config.fandomWiki, dbChar.name, dbChar.aliases) : null;
       if (portrait) {
@@ -281,6 +288,11 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         await prisma.character.update({ where: { id: dbChar.id }, data: { introducedAtChapter: sourcedDebut, debutKnown: true } });
       } else {
         sourcedDebut = null;
+      }
+      const rawLast = wikiRes ? parseLastAppearanceFromWikitext(wikiRes.wikitext) : null;
+      if (rawLast !== null && rawLast <= media.totalChapters) {
+        sourcedLast = rawLast;
+        await prisma.character.update({ where: { id: dbChar.id }, data: { lastAppearanceChapter: rawLast } });
       }
       if (wikiRes && wikiRes.wikitext.length > 500) {
         const cleaned = cleanWikitextForLLM(wikiRes.wikitext, 12000);
@@ -340,11 +352,15 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
 
     if (!parsed) continue;
 
-    // C. Update Character debut chapter
+    // C. Update Character debut chapter (+ last appearance when the infobox states one)
     const introduced = sourcedDebut ?? (dbChar.debutKnown ? dbChar.introducedAtChapter : Math.min(Math.max(1, parsed.introducedAtChapter || 1), media.totalChapters));
     await prisma.character.update({
       where: { id: dbChar.id },
-      data: { introducedAtChapter: introduced, ...(sourcedDebut !== null ? { debutKnown: true } : {}) },
+      data: {
+        introducedAtChapter: introduced,
+        ...(sourcedDebut !== null ? { debutKnown: true } : {}),
+        ...(sourcedLast !== null ? { lastAppearanceChapter: sourcedLast } : {}),
+      },
     });
 
     // D. Upsert Descriptions

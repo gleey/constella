@@ -2331,6 +2331,44 @@ export function parseDebutFromWikitext(wikitext: string): number | null {
   return bestChapter ?? bestEpisode;
 }
 
+/** Infobox fields that state where a character last appears in the comic. */
+const LAST_APPEARANCE_FIELDS = new Set([
+  "last_appearance",
+  "lastappearance",
+  "last_chapter",
+  "lastchapter",
+  "final_appearance",
+]);
+
+/**
+ * Pull the latest comic chapter reference out of `|last_appearance = ...`.
+ * Same field splitting and anime/novel scoping as the debut parser, but takes
+ * the maximum rather than the minimum (a multi-work field's last entry).
+ */
+export function parseLastAppearanceFromWikitext(wikitext: string): number | null {
+  const normalize = (s: string) => s.trim().toLowerCase().replace(/[\s_-]+/g, "_");
+  const fields = wikitext
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/\|(?=\s*[A-Za-z][A-Za-z0-9_()\- ]{0,28}=)/g, "\n|")
+    .split(/\r?\n(?=\s*\||\s*}}|\s*==)/);
+
+  let bestChapter: number | null = null;
+  for (const rawLine of fields) {
+    const line = rawLine.trim();
+    if (!line.startsWith("|")) continue;
+    const eq = line.indexOf("=");
+    if (eq === -1) continue;
+    const key = normalize(line.slice(1, eq));
+    const value = line.slice(eq + 1).split(/\n\s*}}/)[0];
+
+    if (LAST_APPEARANCE_FIELDS.has(key)) {
+      const n = extractEarliestDebutNumber(key, value, false);
+      if (n !== null) bestChapter = bestChapter === null ? n : Math.max(bestChapter, n);
+    }
+  }
+  return bestChapter;
+}
+
 // ---------------------------------------------------------------------------
 // Deterministic infobox relation parsing (no LLM, no tokens)
 // ---------------------------------------------------------------------------
@@ -2495,24 +2533,47 @@ export async function fetchCharacterDebutChapter(
   name: string,
   aliases: string[] = [],
 ): Promise<number | null> {
+  return (await fetchCharacterTimeline(wikiSubdomain, name, aliases)).debut;
+}
+
+export interface WikiCharacterTimeline {
+  debut: number | null;
+  lastAppearance: number | null;
+}
+
+/**
+ * Debut + last-appearance chapters from one wikitext fetch (the page is
+ * expensive to load, the extra field is free). Cached per character.
+ */
+export async function fetchCharacterTimeline(
+  wikiSubdomain: string,
+  name: string,
+  aliases: string[] = [],
+): Promise<WikiCharacterTimeline> {
   const { subdomain } = parseWikiTarget(wikiSubdomain);
-  if (!subdomain) return null;
+  if (!subdomain) return { debut: null, lastAppearance: null };
 
   const cacheKey = `fandom:debut:${subdomain}:${name.toLowerCase()}`;
-  const cached = cacheGet<number>(cacheKey);
-  if (cached !== null) return cached;
+  const cached = cacheGet<WikiCharacterTimeline>(cacheKey);
+  if (cached) return cached;
 
   const candidates = Array.from(new Set([name, ...aliases].filter(Boolean)));
   for (const title of candidates) {
     const raw = await fetchWikitext(subdomain, title);
     if (!raw) continue;
     const wt = await expandInfoboxTemplates(subdomain, raw);
-    const chapter = parseDebutFromWikitext(wt);
-    if (chapter !== null) {
-      cacheSet(cacheKey, chapter, FANDOM_CACHE_TTL);
-      return chapter;
+    const debut = parseDebutFromWikitext(wt);
+    const lastAppearance = parseLastAppearanceFromWikitext(wt);
+    if (debut !== null || lastAppearance !== null) {
+      const timeline = { debut, lastAppearance };
+      cacheSet(cacheKey, timeline, FANDOM_CACHE_TTL);
+      return timeline;
     }
   }
-  return null;
+  // Negative result: cache it too, otherwise every sync loop retries the same
+  // wikitext fetches for characters that have no page (or no dated fields).
+  const empty = { debut: null, lastAppearance: null };
+  cacheSet(cacheKey, empty, FANDOM_CACHE_TTL);
+  return empty;
 }
 
