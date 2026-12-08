@@ -480,7 +480,7 @@ export default function GraphCanvas({
           selector: "edge",
           style: {
             width: 1.8,
-            opacity: 0.32,
+            opacity: 0.14,
             "line-color": "data(color)",
             "curve-style": "unbundled-bezier",
             // Match the exact node-center quadratic bezier math in edgeBend(),
@@ -498,7 +498,7 @@ export default function GraphCanvas({
           style: {
             "line-style": "dashed",
             "line-dash-pattern": [6, 4],
-            opacity: 0.22,
+            opacity: 0.1,
           },
         },
         {
