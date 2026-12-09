@@ -23,7 +23,7 @@
 # ==============================================================================
 # Environment Variables (NEVER commit secrets — use .env.example for template)
 # Includes DATABASE_URL, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY,
-# ADMIN_SECRET, ADMIN_PASSWORD_HASH, ADMIN_PATH
+# ADMIN_SECRET, ADMIN_TOKEN, ADMIN_USERNAME, ADMIN_PASSWORD_HASH, ADMIN_PATH
 # ==============================================================================
 .env
 .env.*
@@ -63,6 +63,7 @@ yarn-error.log*
 # OS Files
 # ==============================================================================
 .DS_Store
+._*
 Thumbs.db
 Desktop.ini
 
@@ -79,6 +80,7 @@ Desktop.ini
 .vscode/
 .idea/
 .cursor/
+.windsurf/
 .opencode/
 *.swp
 *.swo
@@ -115,10 +117,14 @@ graphify-out/
 # ==============================================================================
 AGENTS.md
 CLAUDE.md
+GEMINI.md
 agents.md
 claude.md
+gemini.md
 AGENTS.MD
 CLAUDE.MD
+GEMINI.MD
 .claude/
 .gemini/
 .agents/
+.codex/

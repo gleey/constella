@@ -27,13 +27,13 @@ Membaca serial manga/manhwa berdurasi panjang (seperti *Tower of God*, *Omniscie
 
 | Fitur | Deskripsi |
 |---|---|
-| **Zero-Spoiler Temporal Graph** | Node (karakter), edge (relasi), status, dan faksi disaring ketat di level database PostgreSQL. Karakter dengan debut terverifikasi (`debutKnown: true`) dibatasi `introducedAtChapter <= N`, data dengan `validFrom > N` **tidak pernah dikirim** ke client, dan karakter tanpa debut terverifikasi (`debutKnown: false`) ditandai garis putus-putus abu-abu (*Debut unknown*) tanpa fabrikasi bab. |
+| **Zero-Spoiler Temporal Graph** | Node (karakter), edge (relasi), status, dan faksi disaring ketat di level database PostgreSQL. Karakter dengan debut terverifikasi (`debutKnown: true`) dibatasi `introducedAtChapter <= N`, data dengan `validFrom > N` **tidak pernah dikirim** ke client, dan karakter tanpa debut terverifikasi (`debutKnown: false`) ditandai garis putus-putus abu-abu (*Debut unknown*) tanpa fabrikasi bab. Dilengkapi **Temporal Deceased Visibility** (karakter yang wafat pada bab `D` tetap tampil pada bab `D` lalu otomatis disembunyikan mulai bab `D+1` kecuali ada status lanjutan/kebangkitan) serta badge *Last Appeared*. |
 | **Two-Layer Protection System** | **Layer 1:** Filter keamanan chapter di backend (non-negotiable).<br>**Layer 2:** UI `isSensitive` `SpoilerToggle` (konten penting/twist disembunyikan di balik klik tombol reveal dan otomatis di-reset saat slider digeser). |
-| **Intelligent Graph Canvas** | Visualisasi graf relasi interaktif berbasis **Cytoscape.js** dengan:<br>• **Chapter-Aware Layout (`layoutChapterGraph`)**: Jaringan karakter terhubung disusun dengan layout `cose` berpusat pada protagonis (`isProtagonist` berhalo emas di titik asal), sedangkan karakter tanpa relasi aktif dipisahkan ke grid ringkas (*No relations at this chapter*).<br>• **1 Garis per Pasangan & Kategori Warna**: Pasangan karakter digabung menjadi satu garis dengan prioritas tipe relasi spesifik (semua tipe aktif tampil di panel detail), diwarnai berdasarkan kategori (`Family`, `Friend / Ally`, `Enemy / Rival`, `Other`).<br>• **Smart Edge Routing (`edgeBend`)**: Garis relasi tetap lurus bila jalur bersih dan melengkung (`unbundled-bezier`) hanya saat melewati node lain, termasuk *reroute* otomatis saat node digeser.<br>• **Responsif & Deep Link**: Mendukung `?chapter=N`, tautan antar-seri `PREQUEL`/`SEQUEL` beserta reuse debut lintas seri, pintasan pencarian `/` atau `Ctrl/Cmd+K`, serta *bottom-sheet* mobile. |
-| **Multi-Tier Ingestion Engine** | Pipeline bertingkat untuk mengisi database:<br>• **Tier 1:** Katalog AniList + resolusi bab *live* (MangaUpdates → MangaDex outage fallback → Kitsu) tanpa AI.<br>• **Tier 2:** Pencarian wiki Fandom (`unified-search` + cache subdomain persisten), paginasi kategori, parsing infobox deterministik (*no LLM* untuk relasi & debut), serta fallback **Wikipedia**, **Kitsu**, dan **Jikan**. |
-| **Resilient 4-Stage AI Fallback** | Ekstraksi lore terstruktur memakai rantai 4 penyedia otomatis:<br>1. **Google Gemini** (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, dll.)<br>2. **Groq API** (`openai/gpt-oss-120b`, `llama-3.3-70b-versatile`)<br>3. **OpenRouter API** (`openrouter/free`)<br>4. **Gemini Gemma** (`gemini/gemma-4-31b-it`, `gemini/gemma-4-26b-a4b-it`)<br>Dilengkapi penjaga *description bleed* agar deskripsi antar-karakter tidak saling tertukar. |
+| **Intelligent Graph Canvas** | Visualisasi graf relasi interaktif berbasis **Cytoscape.js** dengan:<br>• **Chapter-Aware Layout (`layoutChapterGraph`)**: Jaringan karakter terhubung disusun dengan layout `cose` berpusat pada protagonis (`isProtagonist` berhalo emas di titik asal), sedangkan karakter tanpa relasi aktif dipisahkan ke grid ringkas (*No relations at this chapter*).<br>• **1 Garis per Pasangan & Kategori Warna**: Pasangan karakter digabung menjadi satu garis dengan prioritas tipe relasi spesifik (semua tipe aktif tampil di panel detail), diwarnai berdasarkan kategori (`Family`, `Friend / Ally`, `Enemy / Rival`, `Other`).<br>• **Quiet Edges at Rest**: Garis relasi dirender sangat tipis saat diam (`opacity: 0.08`, sensitif `0.10`) agar graf padat tetap bersih, lalu menyala penuh (`opacity: 1`) beserta labelnya saat node/edge dipilih.<br>• **Smart Edge Routing (`edgeBend`)**: Garis relasi tetap lurus bila jalur bersih dan melengkung (`unbundled-bezier`) hanya saat melewati node lain, termasuk *reroute* otomatis saat node digeser.<br>• **Responsif, Carousel & Deep Link**: Mendukung `?chapter=N`, tautan antar-seri `PREQUEL`/`SEQUEL` beserta reuse debut lintas seri, pintasan pencarian `/` atau `Ctrl/Cmd+K`, *bottom-sheet* mobile, serta *Featured Today* carousel tanpa ujung (*infinite seamless loop*) di beranda. |
+| **Multi-Tier Ingestion Engine** | Pipeline bertingkat untuk mengisi database:<br>• **Tier 1:** Katalog AniList + resolusi bab *live* (MangaUpdates → MangaDex outage fallback → Kitsu) tanpa AI.<br>• **Tier 2:** Pencarian wiki Fandom (`unified-search` + cache subdomain persisten), paginasi kategori, parsing infobox deterministik — membaca HTML infobox terender (`action=parse`) lebih dulu untuk `First/Last Appearance` yang dihitung template wiki sebelum fallback ke parameter wikitext mentah (*no LLM* untuk relasi, debut & *last appearance*), serta fallback **Wikipedia**, **Kitsu**, dan **Jikan**. |
+| **Resilient 4-Stage AI Fallback** | Ekstraksi lore terstruktur memakai rantai 4 penyedia otomatis:<br>1. **Google Gemini** (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, dll.)<br>2. **Groq API** (`openai/gpt-oss-120b`, `llama-3.3-70b-versatile`)<br>3. **OpenRouter API** (`openrouter/free`)<br>4. **Gemini Gemma** (`gemini/gemma-4-31b-it`, `gemini/gemma-4-26b-a4b-it`)<br>Dilengkapi penjaga *description bleed* agar deskripsi antar-karakter tidak saling tertukar serta cakupan relasi lintas arc. |
 | **Name Resolution & Deduplication** | Algoritma pencocokan nama otomatis (*case-insensitive*, *alias matching*, *romanization deduplication*) untuk memetakan nama hasil ekstraksi LLM ke tabel karakter, lengkap dengan antrean `UNRESOLVED` untuk verifikasi admin. |
-| **Admin Auth, CMS & Bulk Review** | Autentikasi **username + password** (`scrypt` hash) di `/admin/login` dengan cookie sesi bertanda tangan HMAC-SHA256 `httpOnly` (30 hari), pembatasan percobaan login per IP, opsi obfuscation rute via `ADMIN_PATH`, serta penegakan otorisasi berlapis (`src/proxy.ts` + `requireAdmin`). Mendukung antrean review di `/admin` & `/admin/review`, **AI Bulk Review** (`autoResolveDraft`), editor halaman statis (`SitePage`), dan `pg_try_advisory_lock` agar sinkronisasi daemon/CLI tidak bertabrakan. |
+| **Admin Auth, CMS & Monitoring** | Autentikasi **username + password** (`scrypt` hash) di `/admin/login` dengan cookie sesi bertanda tangan HMAC-SHA256 `httpOnly` (30 hari), pembatasan percobaan login per IP, opsi obfuscation rute via `ADMIN_PATH`, serta penegakan otorisasi berlapis (`src/proxy.ts` + `requireAdmin`). Mendukung antrean review di `/admin` & `/admin/review`, **AI Bulk Review** (`autoResolveDraft`), editor halaman statis (`SitePage`), kontrol henti sinkronisasi aktif (`DELETE /api/admin/sync`), riwayat sinkronisasi persisten di `/admin/activity` (`SyncLog`, 30 hari), live console server di `/admin/console` (ring buffer 500 baris), endpoint audit metrik `/api/admin/health`, dan `pg_try_advisory_lock` agar daemon/CLI tidak bertabrakan. |
 | **Catalog & Lore Coverage Dashboard** | Halaman `/status` menampilkan tingkat kedalaman data per seri (Tier 1–3) dengan filter tier, pencarian, paginasi, dan status sinkronisasi *live*. |
 | **Methodology & Attribution Docs** | Halaman `/methodology` dan `/about` (dapat diedit via CMS admin) serta footer global mendokumentasikan model Zero-Spoiler, pipeline Tier 1–3, dan atribusi wajib seluruh sumber data publik. |
 | **Hardening, SEO & Observability** | Header keamanan CSP, `X-Frame-Options: DENY`, `nosniff`, `robots.ts` (blokir crawling rute admin), `sitemap.ts` dinamis, metadata OpenGraph/Twitter per seri, batas error global (`error.tsx`), dan probe `/api/health`. |
@@ -53,10 +53,12 @@ Pengguna menggeser slider ke Bab N (atau membuka /media/[id]?chapter=N)
 │  ────────────────────────────────────────────────────────────────────  │
 │  • Karakter tampil jika (debutKnown && introducedAtChapter <= N)       │
 │    atau !debutKnown (ditampilkan terpisah sbg "Debut unknown")         │
+│  • Temporal Deceased Visibility: Karakter wafat di bab D tetap tampil  │
+│    pada bab D, lalu disembunyikan mulai bab D+1 (kecuali bangkit lagi) │
 │  • WHERE validFrom <= N AND (validUntil > N OR validUntil IS NULL)     │
 │  • Validasi dua sisi: Relasi dibuang jika source/target belum muncul   │
 │  • Faction Membership mengikuti validitas kemunculan Faksi             │
-│  • Metadata temporal (validFrom, validUntil, introducedAtChapter)      │
+│  • Field internal (validFrom, validUntil, introducedAtChapter)         │
 │    TIDAK PERNAH dikirim ke client                                      │
 └────────────────────────────────────────────────────────────────────────┘
                                  │
@@ -87,13 +89,13 @@ Pengguna menggeser slider ke Bab N (atau membuka /media/[id]?chapter=N)
 constella/
 ├── prisma/
 │   ├── migrations/                    # PostgreSQL schema migrations (5 migrasi)
-│   ├── schema.prisma                  # Data model temporal, relasi seri, SitePage & index
+│   ├── schema.prisma                  # Data model temporal (incl. lastAppearanceChapter), relasi seri, SyncLog & SitePage
 │   └── seed.ts                        # Seeding awal dengan kasus uji lengkap
 ├── public/
 │   └── bg.jpg                         # Aset latar visual halaman utama
 ├── scripts/
 │   ├── audit-wiki-resolution.ts       # Audit resolusi wiki seluruh katalog (--min-chars=N)
-│   ├── backfill-debut.ts              # Backfill debutKnown, protagonist & debut infobox Fandom
+│   ├── backfill-debut.ts              # Backfill debutKnown, protagonist, debut & lastAppearance Fandom
 │   ├── backfill-live-chapters.ts      # Backfill jumlah bab live untuk seri releasing
 │   ├── backfill-live-statuses.ts      # Backfill status rilis media via AniList
 │   ├── backfill-ratings-and-status.ts # Backfill rating konten & status rilis via AniList
@@ -113,20 +115,25 @@ constella/
 │   ├── app/
 │   │   ├── about/page.tsx             # Halaman About & atribusi sumber data wajib
 │   │   ├── admin/
+│   │   │   ├── activity/page.tsx      # Riwayat sinkronisasi persisten (SyncLog, retensi 30 hari)
+│   │   │   ├── console/page.tsx       # Live tail server console (ring buffer in-memory)
 │   │   │   ├── ingest/page.tsx        # Halaman trigger ingestion manual per seri
 │   │   │   ├── login/page.tsx         # Halaman login admin (username + password)
 │   │   │   ├── review/page.tsx        # Halaman validasi draft karakter & unresolved names
-│   │   │   └── page.tsx               # Dashboard CMS admin, sync daemon, bulk review & pages
+│   │   │   └── page.tsx               # Dashboard CMS admin, sync daemon (+ stop), bulk review & pages
 │   │   ├── api/
 │   │   │   ├── admin/
+│   │   │   │   ├── activity/          # Riwayat persistent SyncLog (GET)
 │   │   │   │   ├── anilist/search/    # Autocomplete pencarian media AniList
 │   │   │   │   ├── auth/              # Login, cek sesi, dan logout cookie admin
 │   │   │   │   ├── catalog-import/    # Impor massal metadata katalog AniList
 │   │   │   │   ├── characters/        # Daftar karakter per media untuk resolusi draft
+│   │   │   │   ├── console/           # Tail buffer live server console (GET)
 │   │   │   │   ├── drafts/            # CRUD draft, resolve, approve, reject & bulk-review
+│   │   │   │   ├── health/            # Audit metrik kelengkapan data katalog & karakter (GET)
 │   │   │   │   ├── ingest/            # Ingestion satu seri (AniList + Fandom + AI)
 │   │   │   │   ├── relationships/     # CRUD relasi aktif & batas bab temporal
-│   │   │   │   └── sync/              # Status daemon & trigger catalog/lore/instant sync
+│   │   │   │   └── sync/              # Status daemon, trigger sync & stop sync aktif (DELETE)
 │   │   │   ├── health/route.ts        # Probe liveness & kesiapan koneksi PostgreSQL
 │   │   │   ├── media/                 # Katalog publik, detail media & graph API (?chapter=N)
 │   │   │   └── pages/[slug]/route.ts  # Baca & simpan konten halaman statis (about/methodology)
@@ -154,7 +161,7 @@ constella/
 │   │   ├── SpoilerToggle.tsx          # Komponen reveal/collapse spoiler
 │   │   └── StatusClient.tsx           # Komponen interaktif halaman /status (filter & search)
 │   ├── generated/prisma/              # Prisma client hasil generate otomatis (gitignored)
-│   ├── instrumentation.ts             # Hook startup daemon in-app (saat ENABLE_IN_APP_DAEMON=true)
+│   ├── instrumentation.ts             # Hook startup server: aktifkan console capture & daemon in-app (ENABLE_IN_APP_DAEMON=true)
 │   ├── proxy.ts                       # Proteksi rute admin, signed cookie & ADMIN_PATH rewrite
 │   └── lib/
 │       ├── admin-auth.ts              # Utilitas HMAC cookie, constant-time compare & requireAdmin
@@ -163,9 +170,10 @@ constella/
 │       ├── anilist.ts                 # GraphQL client AniList (judul, cover, karakter, relasi)
 │       ├── api-cache.ts               # Cache respons API eksternal (TTL in-memory)
 │       ├── auto-sync.ts               # Orkestrasi sinkronisasi cepat per-katalog
-│       ├── background-sync.ts         # Engine sinkronisasi berkala Tier 1 & Tier 2
+│       ├── background-sync.ts         # Engine sinkronisasi berkala Tier 1 & Tier 2 (+ cancel)
 │       ├── catalog-import.ts          # Impor katalog massal + update rilisan ongoing
 │       ├── chapter-count.ts           # Resolusi jumlah bab (AniList → live → DB → fallback)
+│       ├── console-capture.ts         # Ring buffer in-memory 500 baris output console server
 │       ├── draft-bulk.ts              # Auto-resolusi nama pada mode AI bulk review
 │       ├── edge-routing.ts            # Perhitungan kelengkungan edge menghindari node lain
 │       ├── fandom.ts                  # Scraper Fandom MediaWiki (unified search, infobox, cache)
@@ -196,6 +204,7 @@ constella/
 ├── eslint.config.mjs                  # Konfigurasi ESLint Next.js
 ├── next.config.ts                     # Security headers (CSP), ADMIN_PATH rewrites & config Next
 ├── package.json                       # Dependensi & skrip eksekusi
+├── postcss.config.mjs                 # Konfigurasi PostCSS untuk Tailwind CSS v4
 ├── prisma.config.ts                   # Konfigurasi Prisma 7 CLI & datasource
 └── tsconfig.json                      # Konfigurasi TypeScript
 ```
@@ -290,6 +299,9 @@ npx prisma generate
 # Terapkan seluruh migrasi skema database
 npx prisma migrate deploy
 
+# Sinkronkan tambahan skema terbaru (mis. lastAppearanceChapter & SyncLog) bila belum dibuat migrasi baru
+npx prisma db push
+
 # Jalankan seed data uji coba (memuat kasus uji temporal)
 npx prisma db seed
 ```
@@ -331,7 +343,7 @@ Proyek ini menyediakan skrip npm dan CLI di folder `scripts/` untuk sinkronisasi
 | `npx tsx -r dotenv/config scripts/ingest-fandom-cast.ts` | Ingest roster karakter dari wiki Fandom / fallback langsung ke tabel `Character` | `--mediaId=<anilistId>`, `--limit=500`, `--empty-only`, `--dry-run` |
 | `npx tsx -r dotenv/config scripts/enrich-fandom.ts` | **Tier 2:** Ekstraksi kategori Fandom ke antrean review `DraftIngestion` | `--mediaId=<uuid>`, `--title="Solo Leveling"`, `--all`, `--limit=50`, `--auto-approve`, `--dry-run` |
 | `npx tsx -r dotenv/config scripts/enrich-all.ts` | **Tier 3:** Batch lore enrichment komprehensif langsung ke DB | `--mediaId=<uuid>`, `--series=<slug>`, `--limit=20` |
-| `npx tsx -r dotenv/config scripts/backfill-debut.ts` | Backfill `debutKnown`, `isProtagonist` & bab debut dari infobox Fandom | `--max-media N`, `--per-media N` |
+| `npx tsx -r dotenv/config scripts/backfill-debut.ts` | Backfill `debutKnown`, `isProtagonist`, bab debut & `lastAppearanceChapter` dari infobox Fandom | `--max-media N`, `--per-media N`, `--media "<judul>"`, `--last-appearance` |
 | `npx tsx -r dotenv/config scripts/backfill-relations.ts` | Backfill tautan `PREQUEL`/`SEQUEL` AniList untuk katalog yang ada | `--max-media N`, `--concurrency N` |
 | `npx tsx -r dotenv/config scripts/backfill-live-chapters.ts` | Backfill jumlah bab live untuk seri *releasing* ber-placeholder 100 bab | `-` |
 | `npx tsx -r dotenv/config scripts/backfill-live-statuses.ts` | Backfill status rilis media via AniList (authoritative by `anilistId`) | `-` |
@@ -371,6 +383,7 @@ Proyek ini menyediakan skrip npm dan CLI di folder `scripts/` untuk sinkronisasi
       "name": "Vikir van Baskerville",
       "imageUrl": "https://...",
       "debutChapter": 1,
+      "lastAppearanceChapter": null,
       "debutKnown": true,
       "isProtagonist": true,
       "status": { "status": "Alive", "isSensitive": false },
@@ -391,7 +404,7 @@ Proyek ini menyediakan skrip npm dan CLI di folder `scripts/` untuk sinkronisasi
   "protagonistId": "uuid-char-1"
 }
 ```
-> **Keamanan:** Field `validFrom`, `validUntil`, dan `introducedAtChapter` tidak pernah dimunculkan pada response publik.
+> **Keamanan:** Field internal `validFrom`, `validUntil`, dan `introducedAtChapter` tidak pernah dimunculkan pada response publik.
 
 ---
 
@@ -400,7 +413,10 @@ Proyek ini menyediakan skrip npm dan CLI di folder `scripts/` untuk sinkronisasi
 | Method | Endpoint | Deskripsi |
 |---|---|---|
 | `POST` / `GET` / `DELETE` | `/api/admin/auth` | Login admin (`username`+`password` atau `token`), cek status sesi, dan logout |
-| `GET` / `POST` | `/api/admin/sync` | Status daemon & trigger sinkronisasi (`mode`: `"catalog"`, `"lore"`, atau `"instant"`) |
+| `GET` / `POST` / `DELETE` | `/api/admin/sync` | Status daemon, trigger sinkronisasi (`mode`: `"catalog"`, `"lore"`, atau `"instant"`), dan hentikan sync aktif (`DELETE`) |
+| `GET` | `/api/admin/activity` | Riwayat log sinkronisasi persisten dari tabel `SyncLog` (query: `mode`, `limit`, `since`) |
+| `GET` | `/api/admin/console` | Tail output console server secara live dari ring buffer (query: `since`, `level`, `limit`) |
+| `GET` | `/api/admin/health` | Audit metrik kelengkapan data katalog & karakter (`debutUnknown`, `lastAppearanceMissing`, `debutCoverage`, `pendingDrafts`) |
 | `POST` | `/api/admin/catalog-import` | Impor massal atau update rilisan *ongoing* dari AniList |
 | `GET` | `/api/admin/anilist/search?q=...` | Autocomplete pencarian seri di AniList |
 | `POST` | `/api/admin/ingest` | Ingestion manual satu seri (AniList + Fandom + AI parsing) |
@@ -441,7 +457,7 @@ npx tsx tests/graph.test.ts
 ```
 
 **Cakupan Verifikasi:**
-1. **Zero-Leakage Assurance (`graph.test.ts`):** Iterasi bab $1 \le N \le \text{totalChapters}$ untuk memastikan tidak ada fakta `validFrom > N`, karakter `debutKnown` dengan `introducedAtChapter > N`, dangling edge, maupun atribut terlarang (`validFrom`, `validUntil`, `introducedAtChapter`) yang bocor ke payload publik.
+1. **Zero-Leakage Assurance (`graph.test.ts`):** Iterasi bab $1 \le N \le \text{totalChapters}$ untuk memastikan tidak ada fakta `validFrom > N`, karakter `debutKnown` dengan `introducedAtChapter > N`, karakter wafat yang bocor melewati bab kematiannya (*deceased visibility*), dangling edge, maupun atribut terlarang (`validFrom`, `validUntil`, `introducedAtChapter`) yang bocor ke payload publik.
 2. **Keamanan Auth & Proxy (`security.test.ts`):** Verifikasi hashing `scrypt`, cookie HMAC-SHA256, constant-time compare, proteksi SSRF target wiki (`isValidWikiTarget`), serta matching `ADMIN_PATH` di `src/proxy.ts`.
 3. **Graf, Routing & Relasi (`edge-routing`, `graph-layout`, `media-relations`, `relations`, `wiki-relations`):** Verifikasi tata letak node terhubung vs terisolasi, kelengkungan garis menghindari node, parsing infobox deterministik, dan reuse debut antar-sekuel/prekuel.
 
