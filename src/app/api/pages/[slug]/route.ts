@@ -4,7 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import {
   DEFAULT_ABOUT_CONTENT,
+  DEFAULT_DMCA_CONTENT,
   DEFAULT_METHODOLOGY_CONTENT,
+  DEFAULT_PRIVACY_CONTENT,
+  DEFAULT_TERMS_CONTENT,
   isSitePageSlug,
   type SitePageSlug,
 } from "@/lib/site-page";
@@ -14,6 +17,9 @@ type RouteContext = { params: Promise<{ slug: string }> };
 const DEFAULTS: Record<SitePageSlug, { title: string; content: string }> = {
   about: DEFAULT_ABOUT_CONTENT,
   methodology: DEFAULT_METHODOLOGY_CONTENT,
+  dmca: DEFAULT_DMCA_CONTENT,
+  privacy: DEFAULT_PRIVACY_CONTENT,
+  terms: DEFAULT_TERMS_CONTENT,
 };
 
 /**
