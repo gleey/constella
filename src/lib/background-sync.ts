@@ -42,6 +42,7 @@ import { GoogleGenAI } from "@google/genai";
 
 export interface BackgroundSyncState {
   isRunning: boolean;
+  cancelling: boolean;
   syncMode: "catalog" | "lore" | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -56,8 +57,9 @@ export interface BackgroundSyncState {
   lastLoreSync: string | null;
 }
 
-const globalState: BackgroundSyncState = {
+const INITIAL_STATE: BackgroundSyncState = {
   isRunning: false,
+  cancelling: false,
   syncMode: null,
   startedAt: null,
   finishedAt: null,
@@ -71,6 +73,36 @@ const globalState: BackgroundSyncState = {
   lastCatalogSync: null,
   lastLoreSync: null,
 };
+
+interface SyncControl {
+  activeRunId: number;
+  cancelRequested: boolean;
+}
+
+/**
+ * Next.js loads this module in more than one bundle (instrumentation daemon
+ * vs. API route). Keep state + cancel flags on globalThis so the API can see
+ * and stop a sync that the daemon started, and vice versa.
+ */
+const shared = (() => {
+  const g = globalThis as unknown as {
+    __constellaSyncStore?: { state: BackgroundSyncState; control: SyncControl };
+  };
+  if (!g.__constellaSyncStore) {
+    g.__constellaSyncStore = {
+      state: { ...INITIAL_STATE, logs: [] },
+      control: { activeRunId: 0, cancelRequested: false },
+    };
+  }
+  return g.__constellaSyncStore;
+})();
+
+const globalState = shared.state;
+const control = shared.control;
+
+function isRunActive(runId: number): boolean {
+  return runId === control.activeRunId && !control.cancelRequested;
+}
 
 function addLog(msg: string) {
   const timestamp = new Date().toLocaleTimeString();
@@ -120,7 +152,7 @@ export function getBackgroundSyncStatus(): BackgroundSyncState {
  * Uses ONLY AniList GraphQL + Fandom MediaWiki APIs. Zero AI token consumption.
  * All API responses are cached in-memory (6-12h TTL).
  */
-async function runCatalogSync(targetAnilistId?: number) {
+async function runCatalogSync(targetAnilistId?: number, runId = 0) {
   const lock = targetAnilistId
     ? { acquired: true, release: async () => {} }
     : await acquireSyncLock(SYNC_LOCKS.CATALOG);
@@ -166,6 +198,10 @@ async function runCatalogSync(targetAnilistId?: number) {
   addLog(`[Catalog Sync] Memulai sinkronisasi katalog untuk ${targets.length} seri (AniList + Fandom, tanpa AI)...`);
 
   for (let sIdx = 0; sIdx < targets.length; sIdx++) {
+    if (!isRunActive(runId)) {
+      addLog("[Catalog Sync] Proses dibatalkan oleh pengguna.");
+      break;
+    }
     const target = targets[sIdx];
     globalState.currentSeries = target.titleHint || `AniList #${target.anilistId}`;
     addLog(`[${sIdx + 1}/${targets.length}] Memproses ${globalState.currentSeries}...`);
@@ -721,7 +757,7 @@ REQUIREMENTS:
  * Parses Fandom wikitext via Gemini/Groq for descriptions, relationships, statuses, factions.
  * CONSUMES AI TOKENS — only triggered manually via API.
  */
-async function runLoreSync(targetAnilistId?: number, batch?: number) {
+async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) {
   const lock = targetAnilistId
     ? { acquired: true, release: async () => {} }
     : await acquireSyncLock(SYNC_LOCKS.LORE);
@@ -763,6 +799,10 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
   addLog(`[Lore Sync] Memulai ekstraksi lore AI untuk ${mediaList.length} seri (MEMAKAN TOKEN AI)...`);
 
   for (let sIdx = 0; sIdx < mediaList.length; sIdx++) {
+    if (!isRunActive(runId)) {
+      addLog("[Lore Sync] Proses dibatalkan oleh pengguna.");
+      break;
+    }
     const media = mediaList[sIdx];
     globalState.currentSeries = media.title;
     addLog(`[${sIdx + 1}/${mediaList.length}] Lore sync: ${media.title}`);
@@ -900,6 +940,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
       };
 
       for (const dbChar of pendingChars) {
+        if (!isRunActive(runId)) break;
         globalState.currentCharacter = dbChar.name;
 
         // Fix broken character images while we're at it
@@ -1118,19 +1159,41 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
 // Public API
 // ---------------------------------------------------------------------------
 
-function finishSync() {
+function finishSync(runId: number) {
+  // A stale run (cancelled, then replaced by a new one) must not touch state.
+  if (runId !== control.activeRunId) return;
   const finishedAt = new Date().toISOString();
+  const wasCancelled = control.cancelRequested;
   globalState.isRunning = false;
+  globalState.cancelling = false;
   globalState.finishedAt = finishedAt;
   globalState.currentSeries = "";
   globalState.currentCharacter = "";
-  globalState.progress = 100;
+  if (!wasCancelled) globalState.progress = 100;
   if (globalState.syncMode === "catalog") {
     globalState.lastCatalogSync = finishedAt;
   } else if (globalState.syncMode === "lore") {
     globalState.lastLoreSync = finishedAt;
   }
   globalState.syncMode = null;
+  control.cancelRequested = false;
+}
+
+/**
+ * Stop the running catalog/lore sync. The loop breaks after the current item
+ * (one series or one character) finishes, so no partial write is left behind.
+ */
+export function stopBackgroundSync(): { stopped: boolean; message: string } {
+  if (!globalState.isRunning) {
+    return { stopped: false, message: "Tidak ada sinkronisasi yang sedang berjalan." };
+  }
+  if (globalState.cancelling) {
+    return { stopped: true, message: "Pembatalan sedang diproses..." };
+  }
+  control.cancelRequested = true;
+  globalState.cancelling = true;
+  addLog(`[Sync] Permintaan berhenti diterima — menghentikan ${globalState.syncMode} sync setelah langkah ini.`);
+  return { stopped: true, message: "Sinkronisasi dihentikan. Menunggu langkah terakhir selesai." };
 }
 
 /**
@@ -1145,8 +1208,11 @@ export function startCatalogSync(targetAnilistId?: number): { started: boolean; 
     };
   }
 
+  control.cancelRequested = false;
+  const runId = ++control.activeRunId;
   clearLogs();
   globalState.isRunning = true;
+  globalState.cancelling = false;
   globalState.syncMode = "catalog";
   globalState.startedAt = new Date().toISOString();
   globalState.finishedAt = null;
@@ -1154,12 +1220,12 @@ export function startCatalogSync(targetAnilistId?: number): { started: boolean; 
   globalState.lastError = null;
 
   setImmediate(() => {
-    runCatalogSync(targetAnilistId)
-      .then(() => finishSync())
+    runCatalogSync(targetAnilistId, runId)
+      .then(() => finishSync(runId))
       .catch((err) => {
         console.error("Catalog sync fatal error:", err);
         globalState.lastError = err.message;
-        finishSync();
+        finishSync(runId);
       });
   });
 
@@ -1181,8 +1247,11 @@ export function startLoreSync(
     };
   }
 
+  control.cancelRequested = false;
+  const runId = ++control.activeRunId;
   clearLogs();
   globalState.isRunning = true;
+  globalState.cancelling = false;
   globalState.syncMode = "lore";
   globalState.startedAt = new Date().toISOString();
   globalState.finishedAt = null;
@@ -1190,12 +1259,12 @@ export function startLoreSync(
   globalState.lastError = null;
 
   setImmediate(() => {
-    runLoreSync(targetAnilistId, opts?.batch)
-      .then(() => finishSync())
+    runLoreSync(targetAnilistId, opts?.batch, runId)
+      .then(() => finishSync(runId))
       .catch((err) => {
         console.error("Lore sync fatal error:", err);
         globalState.lastError = err.message;
-        finishSync();
+        finishSync(runId);
       });
   });
 

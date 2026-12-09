@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { syncPopularMedia } from "@/lib/auto-sync";
-import { startCatalogSync, startLoreSync, getBackgroundSyncStatus } from "@/lib/background-sync";
+import { startCatalogSync, startLoreSync, stopBackgroundSync, getBackgroundSyncStatus } from "@/lib/background-sync";
 import { cacheStats } from "@/lib/api-cache";
 import { requireAdmin } from "@/lib/admin-auth";
 
@@ -66,4 +66,13 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+}
+
+/** Stop the running catalog/lore sync after the current item finishes. */
+export async function DELETE(req: NextRequest) {
+  const denied = requireAdmin(req);
+  if (denied) return denied;
+
+  const result = stopBackgroundSync();
+  return NextResponse.json({ ...result, status: getBackgroundSyncStatus() });
 }

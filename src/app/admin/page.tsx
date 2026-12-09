@@ -32,6 +32,7 @@ interface MediaItem {
 
 interface BackgroundSyncStatus {
   isRunning: boolean;
+  cancelling?: boolean;
   syncMode: "catalog" | "lore" | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -371,7 +372,21 @@ export default function AdminPage() {
     }
   };
 
-  // Handle Catalog Sync (Tier 1 — NO AI, cached AniList + Fandom only)
+  const handleStopSync = async () => {
+    setSyncStatus("Menghentikan sinkronisasi...");
+    try {
+      const res = await fetch("/api/admin/sync", { method: "DELETE" });
+      const data = await res.json();
+      if (res.ok) {
+        setSyncStatus(data.message || "Sinkronisasi dihentikan.");
+        if (data.status) setBgStatus(data.status);
+      } else {
+        setSyncStatus(`Gagal menghentikan: ${data.error}`);
+      }
+    } catch (err) {
+      setSyncStatus(`Network error: ${err}`);
+    }
+  };
   const handleStartCatalogSync = async () => {
     setIsSyncing(true);
     setSyncStatus("Starting catalog sync (tanpa AI)...");
@@ -891,6 +906,19 @@ export default function AdminPage() {
                   </>
                 )}
               </button>
+              {bgStatus?.isRunning && (
+                <button
+                  onClick={handleStopSync}
+                  disabled={bgStatus.cancelling}
+                  className="px-4 py-2 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs sm:text-sm font-semibold ring-1 ring-rose-500/30 transition-colors flex items-center gap-2 disabled:opacity-60"
+                  title="Hentikan sync setelah item saat ini selesai"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="6" y="6" width="12" height="12" rx="1" />
+                  </svg>
+                  {bgStatus.cancelling ? "Stopping..." : "Stop Sync"}
+                </button>
+              )}
               <button
                 onClick={handleStartCatalogSync}
                 disabled={isSyncing || bgStatus?.isRunning}
@@ -986,11 +1014,13 @@ export default function AdminPage() {
                     }`}
                   />
                   <span className="text-xs font-bold uppercase tracking-wider text-white">
-                    {bgStatus.isRunning
-                      ? bgStatus.syncMode === "lore"
-                        ? "AI Lore Sync Active (consumes AI tokens)"
-                        : "Catalog Sync Active (no AI)"
-                      : "Last Sync Results"}
+                    {bgStatus.cancelling
+                      ? "Stopping after current item…"
+                      : bgStatus.isRunning
+                        ? bgStatus.syncMode === "lore"
+                          ? "AI Lore Sync Active (consumes AI tokens)"
+                          : "Catalog Sync Active (no AI)"
+                        : "Last Sync Results"}
                   </span>
                   {bgStatus.currentSeries && (
                     <span className="text-xs text-[#7dd3fc] px-2 py-0.5 rounded-full bg-[#38bdf8]/10 ring-1 ring-[#38bdf8]/20">
@@ -1003,9 +1033,23 @@ export default function AdminPage() {
                     </span>
                   )}
                 </div>
-                <span className="text-xs font-mono text-slate-400 font-semibold">
-                  {bgStatus.completedSeries} / {bgStatus.totalSeries} Series ({bgStatus.progress}%)
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-mono text-slate-400 font-semibold">
+                    {bgStatus.completedSeries} / {bgStatus.totalSeries} Series ({bgStatus.progress}%)
+                  </span>
+                  {bgStatus.isRunning && (
+                    <button
+                      onClick={handleStopSync}
+                      className="px-3 py-1 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-semibold ring-1 ring-rose-500/30 transition-colors cursor-pointer flex items-center gap-1.5"
+                      title="Hentikan proses sync setelah seri saat ini selesai"
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="6" y="6" width="12" height="12" rx="1" />
+                      </svg>
+                      {bgStatus.cancelling ? "Stopping..." : "Cancel / Stop"}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Progress bar */}
@@ -1112,6 +1156,16 @@ export default function AdminPage() {
                 <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
               </svg>
               Persistent Sync Logs
+            </Link>
+            <Link
+              href={`${adminBasePath()}/console`}
+              className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium text-slate-400 hover:bg-white/5 hover:text-slate-200 transition-colors"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="4 17 10 11 4 5" />
+                <line x1="12" y1="19" x2="20" y2="19" />
+              </svg>
+              Server Console
             </Link>
           </div>
         </div>
