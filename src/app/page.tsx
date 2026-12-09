@@ -405,7 +405,14 @@ export default function HomePage() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  // Load Featured Today showcase once (small Tier 3 SAFE pool)
+  // Auto-scroll carousel to middle item on mount so users can swipe both left and right
+  useEffect(() => {
+    if (carouselRef.current && featuredMedia.length > 0) {
+      const el = carouselRef.current;
+      const targetScroll = (el.scrollWidth - el.clientWidth) / 2;
+      el.scrollLeft = Math.max(0, targetScroll);
+    }
+  }, [featuredMedia.length]);
   useEffect(() => {
     let active = true;
     fetch("/api/media?featured=1")
@@ -532,13 +539,13 @@ export default function HomePage() {
 
   const scrollLeft = () => {
     if (carouselRef.current) {
-      carouselRef.current.scrollBy({ left: -340, behavior: "smooth" });
+      carouselRef.current.scrollBy({ left: -carouselRef.current.clientWidth * 0.85, behavior: "smooth" });
     }
   };
 
   const scrollRight = () => {
     if (carouselRef.current) {
-      carouselRef.current.scrollBy({ left: 340, behavior: "smooth" });
+      carouselRef.current.scrollBy({ left: carouselRef.current.clientWidth * 0.85, behavior: "smooth" });
     }
   };
 
@@ -569,7 +576,7 @@ export default function HomePage() {
                 Interactive Spoiler-Free Story Maps
               </h2>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="hidden sm:flex items-center gap-2">
               <button
                 onClick={scrollLeft}
                 aria-label="Scroll Left"
@@ -608,7 +615,7 @@ export default function HomePage() {
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              className={`flex items-stretch gap-4 overflow-x-auto no-scrollbar py-2 px-0.5 select-none touch-pan-x ${
+              className={`flex items-stretch gap-3 sm:gap-4 overflow-x-auto no-scrollbar overscroll-x-contain py-2 px-[7vw] sm:px-0.5 select-none touch-pan-x ${
                 isDragging ? "cursor-grabbing scroll-auto" : "cursor-grab scroll-smooth"
               }`}
               style={{ scrollSnapType: isDragging ? "none" : "x mandatory" }}
@@ -630,8 +637,8 @@ export default function HomePage() {
                       preventCardClickRef.current = false;
                     }}
                     draggable={false}
-                    style={{ scrollSnapAlign: "start" }}
-                    className="w-64 sm:w-72 shrink-0 flex flex-col rounded-2xl overflow-hidden bg-[#111827] ring-1 ring-white/5 hover:ring-indigo-500/60 hover:-translate-y-1 transition-all duration-300 shadow-lg shadow-black/40 hover:shadow-2xl hover:shadow-black/60 group cursor-pointer"
+                    style={{ scrollSnapAlign: "center" }}
+                    className="w-[86vw] max-w-[20rem] sm:w-64 md:w-72 shrink-0 flex flex-col rounded-2xl overflow-hidden bg-[#111827] ring-1 ring-white/5 hover:ring-indigo-500/60 hover:-translate-y-1 transition-all duration-300 shadow-lg shadow-black/40 hover:shadow-2xl hover:shadow-black/60 group cursor-pointer"
                   >
                     {/* Cover art */}
                     <div className="relative w-full h-80 sm:h-96 bg-[#161f30] overflow-hidden">
