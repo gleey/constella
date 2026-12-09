@@ -80,11 +80,31 @@ function addLog(msg: string) {
     globalState.logs.shift();
   }
   console.log(`[BackgroundSync] ${msg}`);
+
+  // Persist to SyncLog for the admin activity page. Fire-and-forget so a slow
+  // or failed insert never blocks the sync loop.
+  const level = /\b(error|fatal|gagal|failed)\b/i.test(msg)
+    ? "error"
+    : /\b(warn|warning|dilewati|skip|dibuang|kosong)\b/i.test(msg)
+      ? "warn"
+      : /\b(berhasil|selesai|sukses|done)\b/i.test(msg)
+        ? "success"
+        : "info";
+  prisma.syncLog
+    .create({ data: { mode: globalState.syncMode ?? "system", level, message: msg } })
+    .catch(() => {});
 }
 
 /** Reset the visible log for a fresh manual run so stale entries don't dilute it. */
 function clearLogs() {
   globalState.logs = [];
+}
+
+/** Keep 30 days of persisted sync history; runs at the start of each sync. */
+async function pruneSyncLogs() {
+  await prisma.syncLog
+    .deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } } })
+    .catch(() => {});
 }
 
 export function getBackgroundSyncStatus(): BackgroundSyncState {
@@ -108,6 +128,8 @@ async function runCatalogSync(targetAnilistId?: number) {
     addLog("[Catalog Sync] Dilewati: proses catalog sync CLI/lain sedang memegang advisory lock PostgreSQL.");
     return;
   }
+
+  await pruneSyncLogs();
 
   try {
   let targets: { anilistId: number; titleHint?: string }[] = [];
@@ -707,6 +729,8 @@ async function runLoreSync(targetAnilistId?: number, batch?: number) {
     addLog("[Lore Sync] Dilewati: proses lore sync CLI/lain sedang memegang advisory lock PostgreSQL.");
     return;
   }
+
+  await pruneSyncLogs();
 
   try {
   let mediaList: Array<{ id: string; anilistId: number; title: string; totalChapters: number; chapterNumberingSource: string; type: string }>;

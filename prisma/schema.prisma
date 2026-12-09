@@ -129,6 +129,19 @@ model DraftIngestion {
   @@index([mediaId, status])
 }
 
+/// Persistent audit trail for catalog/lore sync runs. Written by
+/// background-sync's addLog so the admin activity page survives restarts.
+model SyncLog {
+  id        String   @id @default(uuid())
+  mode      String   // catalog | lore | system
+  level     String   @default("info") // info | success | warn | error
+  message   String
+  createdAt DateTime @default(now())
+
+  @@index([mode, createdAt])
+  @@index([createdAt])
+}
+
 /// Editable static pages (About, etc.) managed from the admin dashboard.
 model SitePage {
   slug      String   @id
