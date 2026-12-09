@@ -58,12 +58,20 @@ export default function AdminCharacterEditor({ mediaId }: { mediaId: string }) {
   }, [mediaId]);
 
   useEffect(() => {
-    load();
-    setEditingId(null);
-    setDraft(null);
-    setQuery("");
-    setMessage(null);
-  }, [load]);
+    let active = true;
+    fetch(`/api/admin/characters?mediaId=${mediaId}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (active) setCharacters(Array.isArray(data) ? data : []);
+      })
+      .catch(console.error)
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mediaId]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

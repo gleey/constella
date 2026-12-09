@@ -47,8 +47,13 @@ export default function AdminConsolePage() {
   const levelRef = useRef(level);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  pausedRef.current = paused;
-  levelRef.current = level;
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
+
+  useEffect(() => {
+    levelRef.current = level;
+  }, [level]);
 
   const fetchLogs = useCallback(async (reset = false) => {
     if (pausedRef.current && !reset) return;
