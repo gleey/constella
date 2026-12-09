@@ -1161,7 +1161,7 @@ export default function HomePage() {
                       <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0b0f19]/80 to-transparent" />
 
                       {/* Badges */}
-                      <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5 max-w-[78%]">
+                      <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5 max-w-[78%] hidden">
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide bg-[#0b0f19]/85 text-[#7dd3fc] ring-1 ring-white/10 backdrop-blur-md">
                           {m.type}
                         </span>
