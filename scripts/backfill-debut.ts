@@ -16,7 +16,7 @@
 import { prisma } from "../src/lib/prisma";
 import {
   resolveFandomWikiSubdomain,
-  fetchCharacterDebutChapter,
+  fetchCharacterTimeline,
 } from "../src/lib/fandom";
 import { mediaTitleForms } from "../src/lib/anilist";
 
@@ -37,6 +37,11 @@ function parseArgs() {
   return {
     maxMedia: get("--max-media", Number.POSITIVE_INFINITY),
     perMedia: get("--per-media", 40),
+    media: (() => {
+      const i = args.indexOf("--media");
+      return i === -1 ? null : args[i + 1] ?? null;
+    })(),
+    lastAppearanceOnly: args.includes("--last-appearance"),
   };
 }
 
@@ -113,17 +118,30 @@ async function assignProtagonists() {
   console.log(`[2/3] Protagonists assigned by all-chapter degree: ${winners.length}`);
 }
 
-async function lookupWikiDebuts(maxMedia: number, perMedia: number) {
+async function lookupWikiDebuts(
+  maxMedia: number,
+  perMedia: number,
+  mediaFilter: string | null,
+  lastAppearanceOnly: boolean,
+) {
   const medias = await prisma.media.findMany({
-    where: { characters: { some: { debutKnown: false } } },
+    where: {
+      ...(mediaFilter ? { title: { contains: mediaFilter, mode: "insensitive" as const } } : {}),
+      characters: {
+        some: lastAppearanceOnly
+          ? { lastAppearanceChapter: null }
+          : { OR: [{ debutKnown: false }, { lastAppearanceChapter: null }] },
+      },
+    },
     select: { id: true, title: true, anilistId: true },
     orderBy: { title: "asc" },
   });
 
-  console.log(`[3/3] Media with unknown debuts: ${medias.length}`);
+  console.log(`[3/3] Media needing wiki timeline: ${medias.length}`);
 
   let resolvedWikis = 0;
   let found = 0;
+  let lastFound = 0;
   let missing = 0;
   let processed = 0;
 
@@ -138,21 +156,30 @@ async function lookupWikiDebuts(maxMedia: number, perMedia: number) {
     if (!subdomain) continue;
     resolvedWikis++;
 
-    const unknown = await prisma.character.findMany({
-      where: { mediaId: media.id, debutKnown: false },
-      select: { id: true, name: true, aliases: true },
+    const pending = await prisma.character.findMany({
+      where: {
+        mediaId: media.id,
+        ...(lastAppearanceOnly ? { lastAppearanceChapter: null } : {}),
+      },
+      select: { id: true, name: true, aliases: true, debutKnown: true, introducedAtChapter: true },
       take: perMedia,
       orderBy: { name: "asc" },
     });
 
-    for (const char of unknown) {
+    for (const char of pending) {
       try {
-        const chapter = await fetchCharacterDebutChapter(subdomain, char.name, char.aliases);
-        if (chapter !== null) {
-          await prisma.character.update({
-            where: { id: char.id },
-            data: { introducedAtChapter: chapter, debutKnown: true },
-          });
+        const timeline = await fetchCharacterTimeline(subdomain, char.name, char.aliases);
+        const data: { introducedAtChapter?: number; debutKnown?: boolean; lastAppearanceChapter?: number } = {};
+        if (!char.debutKnown && timeline.debut !== null) {
+          data.introducedAtChapter = timeline.debut;
+          data.debutKnown = true;
+        }
+        if (timeline.lastAppearance !== null) {
+          data.lastAppearanceChapter = timeline.lastAppearance;
+          lastFound++;
+        }
+        if (Object.keys(data).length > 0) {
+          await prisma.character.update({ where: { id: char.id }, data });
           found++;
         } else {
           missing++;
@@ -164,21 +191,21 @@ async function lookupWikiDebuts(maxMedia: number, perMedia: number) {
     }
 
     if (processed % 25 === 0) {
-      console.log(`  … ${processed}/${Math.min(medias.length, maxMedia)} media, ${found} found`);
+      console.log(`  … ${processed}/${Math.min(medias.length, maxMedia)} media, ${found} updated`);
     }
     await sleep(800);
   }
 
   console.log(
-    `[3/3] Done: ${resolvedWikis} wikis resolved, ${found} debuts found, ${missing} still unknown`,
+    `[3/3] Done: ${resolvedWikis} wikis resolved, ${found} characters updated (${lastFound} last appearances), ${missing} still unknown`,
   );
 }
 
 async function main() {
-  const { maxMedia, perMedia } = parseArgs();
+  const { maxMedia, perMedia, media, lastAppearanceOnly } = parseArgs();
   await markLoreCharactersKnown();
   await assignProtagonists();
-  await lookupWikiDebuts(maxMedia, perMedia);
+  await lookupWikiDebuts(maxMedia, perMedia, media, lastAppearanceOnly);
 }
 
 main()

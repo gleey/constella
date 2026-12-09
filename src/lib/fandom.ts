@@ -2542,8 +2542,66 @@ export interface WikiCharacterTimeline {
 }
 
 /**
- * Debut + last-appearance chapters from one wikitext fetch (the page is
- * expensive to load, the extra field is free). Cached per character.
+ * Read a rendered infobox "First/Last Appearance" cell from `action=parse`
+ * HTML. Many wikis compute these values with a template that scans every
+ * chapter page, so the rendered cell is more accurate than the raw parameter
+ * (e.g. Tower of God's `|last_appearance` param is stale while the rendered
+ * cell reflects the true latest chapter).
+ */
+export function parseRenderedAppearance(
+  html: string,
+  which: "first" | "last",
+): number | null {
+  const key = which === "first" ? "first_appearance" : "last_appearance";
+  const cell = new RegExp(
+    `data-source="${key}"[\\s\\S]*?<div class="pi-data-value[^"]*">([\\s\\S]*?)</div>`,
+    "i",
+  ).exec(html);
+  const label = new RegExp(
+    `${which === "first" ? "First" : "Last"} Appearance[\\s\\S]{0,200}?Chapter\\s*(\\d{1,4})`,
+    "i",
+  ).exec(html.replace(/<[^>]+>/g, " "));
+  const raw = cell
+    ? cell[1].replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/g, " ")
+    : label
+      ? `Chapter ${label[1]}`
+      : "";
+  const nums = [...raw.matchAll(/(?:chapters?|ch\.?)\s*(\d{1,4})\b/gi)]
+    .map((m) => Number(m[1]))
+    .filter((n) => Number.isInteger(n) && n >= 1);
+  if (nums.length === 0) return null;
+  return which === "first" ? Math.min(...nums) : Math.max(...nums);
+}
+
+/** Rendered infobox HTML (section 0 only) for one page, via action=parse. */
+async function fetchRenderedInfobox(
+  subdomain: string,
+  pageTitle: string,
+): Promise<string | null> {
+  const params = new URLSearchParams({
+    action: "parse",
+    page: pageTitle,
+    prop: "text",
+    section: "0",
+    format: "json",
+    formatversion: "2",
+  });
+  try {
+    const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
+      headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { parse?: { text?: string } };
+    return json.parse?.text ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Debut + last-appearance chapters for one character. The rendered infobox is
+ * tried first (authoritative when a template computes the values), then the
+ * raw wikitext parameters. Cached per character to keep Fandom requests down.
  */
 export async function fetchCharacterTimeline(
   wikiSubdomain: string,
@@ -2561,9 +2619,14 @@ export async function fetchCharacterTimeline(
   for (const title of candidates) {
     const raw = await fetchWikitext(subdomain, title);
     if (!raw) continue;
+    const rendered = await fetchRenderedInfobox(subdomain, title);
     const wt = await expandInfoboxTemplates(subdomain, raw);
-    const debut = parseDebutFromWikitext(wt);
-    const lastAppearance = parseLastAppearanceFromWikitext(wt);
+    const debut =
+      (rendered ? parseRenderedAppearance(rendered, "first") : null) ??
+      parseDebutFromWikitext(wt);
+    const lastAppearance =
+      (rendered ? parseRenderedAppearance(rendered, "last") : null) ??
+      parseLastAppearanceFromWikitext(wt);
     if (debut !== null || lastAppearance !== null) {
       const timeline = { debut, lastAppearance };
       cacheSet(cacheKey, timeline, FANDOM_CACHE_TTL);
