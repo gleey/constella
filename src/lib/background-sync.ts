@@ -669,6 +669,7 @@ REQUIREMENTS:
 
   if (apiKey) {
     const ai = new GoogleGenAI({ apiKey });
+    let synthTimeouts = 0;
     for (const model of getGeminiModels()) {
       try {
         const timeoutMs = 8000;
@@ -688,16 +689,15 @@ REQUIREMENTS:
         return normalizeGeminiOutput(parsed, totalChapters);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[Gemini-Synth] Model ${model} gagal: ${msg}. Lanjut ke model berikut...`);
-        if (
-          msg.includes("429") ||
-          msg.includes("RESOURCE_EXHAUSTED") ||
-          msg.includes("Quota exceeded") ||
-          msg.includes("timeout") ||
-          msg.includes("ETIMEDOUT")
-        ) {
-          console.log(`[Gemini-Synth] Kuota habis / timeout pada Gemini. Beralih langsung ke Groq fallback...`);
-          break;
+        console.warn(`[Gemini-Synth] Model ${model} gagal: ${msg}. Lanjut ke model berikutnya...`);
+        // Try the remaining Gemini models before leaving the provider: quota
+        // and timeouts are usually per model, not account-wide.
+        if (msg.includes("timeout") || msg.includes("ETIMEDOUT")) {
+          synthTimeouts += 1;
+          if (synthTimeouts >= 3) {
+            console.log(`[Gemini-Synth] 3 model timeout berturut-turut. Beralih ke Groq fallback...`);
+            break;
+          }
         }
       }
     }
@@ -828,6 +828,10 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
 
       const dbCharacters = await prisma.character.findMany({ where: { mediaId: media.id } });
       const allNamesList = dbCharacters.map((c) => c.name);
+      const factionRows = await prisma.faction.findMany({
+        where: { mediaId: media.id },
+        select: { id: true, name: true },
+      });
 
       // Full re-extract on every run: lore from a previously mis-resolved wiki
       // (e.g. "Bastard!!" manga lore sitting on the Bastard manhwa) must be
@@ -911,11 +915,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
         parsed: GeminiParsedCharacter,
         rawWikitext: string | null,
       ): Promise<void> => {
-        const factions = await prisma.faction.findMany({
-          where: { mediaId: media.id },
-          select: { id: true, name: true },
-        });
-        const { unresolvedNames } = resolveNames(parsed, dbCharacters, factions);
+        const { unresolvedNames } = resolveNames(parsed, dbCharacters, factionRows);
         const status = unresolvedNames.length > 0 ? "UNRESOLVED" : "PENDING";
         const existing = await prisma.draftIngestion.findFirst({
           where: {
@@ -956,6 +956,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
 
         let parsed: GeminiParsedCharacter | null = null;
         let wikiRes: { title: string; wikitext: string } | null = null;
+        let parsedFromWiki = false;
 
         // Try Fandom wikitext → LLM parsing
         if (wikiSubdomain) {
@@ -964,6 +965,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
             if (wikiRes && wikiRes.wikitext.length > 400) {
               const cleaned = cleanWikitextForLLM(wikiRes.wikitext, 8000);
               parsed = await parseCharacterWikitext(cleaned, dbChar.name, media.chapterNumberingSource, media.totalChapters);
+              parsedFromWiki = parsed !== null;
             }
           } catch {
             // fallback
@@ -1025,20 +1027,40 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
         // Deterministic infobox relations are free and reliable, so when there is
         // no AI parse they still go straight to the graph below.
         if (process.env.LORE_SYNC_REVIEW === "true" && parsed) {
-          const draftParsed: GeminiParsedCharacter = { ...parsed };
-          if (infoboxRelations.length > 0) {
-            draftParsed.relationships = infoboxRelations.map((r) => ({
-              targetName: r.targetName,
-              relationType: r.relationType,
-              validFrom: introduced,
-              validUntil: null,
-              isSensitive: r.isSensitive,
-            }));
+          // A parse skips human review only when it is grounded in this
+          // character's own Fandom page and every character/faction it names
+          // resolves against the database. Synthesized or ambiguous output
+          // still goes to the draft queue.
+          const { unresolvedNames } = resolveNames(
+            { relationships: parsed.relationships ?? [], factions: parsed.factions ?? [] },
+            dbCharacters,
+            factionRows,
+          );
+          const verified =
+            parsedFromWiki && unresolvedNames.length === 0 && (parsed.descriptions?.length ?? 0) > 0;
+
+          if (verified) {
+            addLog(`[Lore Auto-Approve] ${dbChar.name}: terverifikasi dari Fandom (${parsed.relationships?.length ?? 0} relasi) — langsung diterbitkan.`);
+          } else {
+            const draftParsed: GeminiParsedCharacter = { ...parsed };
+            if (infoboxRelations.length > 0) {
+              draftParsed.relationships = infoboxRelations.map((r) => ({
+                targetName: r.targetName,
+                relationType: r.relationType,
+                validFrom: introduced,
+                validUntil: null,
+                isSensitive: r.isSensitive,
+              }));
+            }
+            await upsertLoreDraft(dbChar, draftParsed, wikiRes?.wikitext ?? null);
+            addLog(
+              `Lore ${dbChar.name} masuk antrian review (${draftParsed.relationships.length} relasi${
+                unresolvedNames.length > 0 ? `, ${unresolvedNames.length} nama belum cocok` : ""
+              }).`,
+            );
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
           }
-          await upsertLoreDraft(dbChar, draftParsed, wikiRes?.wikitext ?? null);
-          addLog(`Lore ${dbChar.name} masuk antrian review (${draftParsed.relationships.length} relasi).`);
-          await new Promise((r) => setTimeout(r, 2000));
-          continue;
         }
 
         if (!parsed) {

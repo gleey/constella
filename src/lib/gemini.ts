@@ -9,7 +9,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 
 // Model default list prioritizing active high-throughput models in 2026
 export function getGeminiModels(): string[] {
-  const envModel = process.env.GEMINI_MODEL || "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite,gemini-3-flash-preview";
+  const envModel = process.env.GEMINI_MODEL || "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite,gemini-3-flash-preview";
   return envModel
     .split(",")
     .map((m) => m.trim())
@@ -440,10 +440,9 @@ async function parseWithGoogleGenAI(
   label: string,
 ): Promise<GeminiParsedCharacter> {
   let lastErr: unknown = null;
-  let connectionHangs = false;
+  let consecutiveTimeouts = 0;
 
   for (let i = 0; i < models.length; i++) {
-    if (connectionHangs) break;
     const rawModel = models[i];
     const model = rawModel.replace(/^(gemini\/|models\/)/, "");
     for (let attempt = 1; attempt <= 2; attempt++) {
@@ -477,20 +476,32 @@ async function parseWithGoogleGenAI(
         const msg = errMsg(err);
         console.warn(`[${label}] Model ${model} attempt ${attempt} gagal: ${msg}`);
         lastErr = err;
-        if (msg.includes("timeout") || msg.includes("ETIMEDOUT")) {
-          console.log(`[${label}] Koneksi Gemini timeout / tidak merespons. Beralih ke provider cadangan (Groq/OpenRouter)...`);
-          connectionHangs = true;
-          break;
-        }
-        if (
+        const timedOut = msg.includes("timeout") || msg.includes("ETIMEDOUT");
+        const quotaHit =
           msg.includes("Quota exceeded") ||
           msg.includes("RESOURCE_EXHAUSTED") ||
-          msg.includes("429")
-        ) {
-          console.log(`[${label}-Quota] Kuota Gemini habis (429/RESOURCE_EXHAUSTED). Beralih ke provider cadangan (Groq/OpenRouter)...`);
-          connectionHangs = true;
+          msg.includes("429");
+
+        if (quotaHit) {
+          // Quota is tracked per model in practice, so try the next model in the
+          // chain instead of abandoning Gemini for this character.
+          console.log(`[${label}-Quota] Kuota ${model} habis. Mencoba model Gemini berikutnya...`);
           break;
         }
+
+        if (timedOut) {
+          consecutiveTimeouts += 1;
+          console.log(`[${label}] ${model} timeout. Mencoba model Gemini berikutnya...`);
+          if (consecutiveTimeouts >= 3) {
+            console.log(`[${label}] 3 model berturut-turut timeout — koneksi Gemini dianggap mati. Beralih ke provider cadangan...`);
+            throw new Error(
+              `Semua model ${label} gagal untuk ${characterName}. Error terakhir: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+            );
+          }
+          break;
+        }
+
+        consecutiveTimeouts = 0;
         if (attempt < 2) {
           await new Promise((r) => setTimeout(r, 1500));
         }

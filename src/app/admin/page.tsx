@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import AdminCharacterEditor from "@/components/AdminCharacterEditor";
 
 /**
  * Build the login URL for the CURRENT admin surface. When the admin UI is
@@ -1860,6 +1861,9 @@ export default function AdminPage() {
                 </div>
               )}
             </div>
+
+            {/* Character editor: fix AI-approved lore (debut, descriptions, status) */}
+            {selectedMediaId && <AdminCharacterEditor mediaId={selectedMediaId} />}
           </div>
         )}
 
