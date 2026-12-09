@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { formatNumberingSource } from "@/lib/chapter-numbering";
 
 interface MediaItem {
   id: string;
@@ -773,7 +774,7 @@ export default function HomePage() {
             <div className="flex items-center gap-2 self-start sm:self-end">
               <span className="px-3 py-1 rounded-full text-xs font-mono font-semibold bg-white/5 border border-white/10 text-slate-300">
                 {mediaList.length < totalFiltered
-                  ? `${mediaList.length} dari ${totalFiltered} Series`
+                  ? `${mediaList.length} of ${totalFiltered} series`
                   : `${totalFiltered} / ${totalAll || totalFiltered} Series`}
               </span>
             </div>
@@ -792,7 +793,7 @@ export default function HomePage() {
               <input
                 ref={searchInputRef}
                 type="text"
-                placeholder="Cari judul cerita, genre, atau alternatif nama... (Tekan / atau ⌘K)"
+                placeholder="Search titles, genres, or alternative names… (Press / or ⌘K)"
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
@@ -843,7 +844,7 @@ export default function HomePage() {
                     {visibleSuggestions.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-400">
                         <p className="font-semibold text-slate-300">
-                          Tidak ada cerita yang cocok dengan &ldquo;{search}&rdquo;
+                          No series match &ldquo;{search}&rdquo;
                         </p>
                         <p className="text-[11px] text-slate-500 mt-1">
                           Coba gunakan kata kunci genre seperti Action, Murim, Fantasy, atau cek ejaan nama.
@@ -909,7 +910,7 @@ export default function HomePage() {
                                 )}
                               </div>
                               <span className="text-xs font-semibold text-indigo-400 group-hover:translate-x-1 transition-transform shrink-0 flex items-center gap-1">
-                                Buka Peta →
+                                Open Map →
                               </span>
                             </Link>
                           );
@@ -924,7 +925,7 @@ export default function HomePage() {
                       <div className="px-1 pb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400">
                         <span className="flex items-center gap-1.5">
                           <SparklesIcon className="w-3.5 h-3.5 text-indigo-400" />
-                          Rekomendasi Cerita Populer
+                          Popular Series
                         </span>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -960,7 +961,7 @@ export default function HomePage() {
                     {/* Quick categories */}
                     <div className="pt-2 border-t border-white/5">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block px-1 mb-2">
-                        Kategori &amp; Genre Populer
+                        Popular Categories &amp; Genres
                       </span>
                       <div className="flex flex-wrap gap-1.5">
                         {popularGenres.map((genre) => (
@@ -1160,32 +1161,13 @@ export default function HomePage() {
                       {/* Bottom scrim */}
                       <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0b0f19]/80 to-transparent" />
 
-                      {/* Badges */}
-                      <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5 max-w-[78%] hidden">
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide bg-[#0b0f19]/85 text-[#7dd3fc] ring-1 ring-white/10 backdrop-blur-md">
-                          {m.type}
-                        </span>
-                        {m.status === "RELEASING" ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide bg-[#0b0f19]/85 text-sky-400 ring-1 ring-sky-500/30 backdrop-blur-md flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
-                            Releasing
-                          </span>
-                        ) : m.status === "FINISHED" ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-medium tracking-wide bg-[#0b0f19]/85 text-slate-300 ring-1 ring-white/10 backdrop-blur-md">
-                            Finished
-                          </span>
-                        ) : null}
-                        {m.contentRating === "SUGGESTIVE_18" && (
+                      {m.contentRating === "SUGGESTIVE_18" && (
+                        <div className="absolute top-2.5 left-2.5">
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wide bg-rose-950/90 text-rose-300 ring-1 ring-rose-500/40 backdrop-blur-md">
                             18+
                           </span>
-                        )}
-                        {(m.relationshipCount ?? 0) > 0 && (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide bg-emerald-950/85 text-emerald-300 ring-1 ring-emerald-500/35 backdrop-blur-md">
-                            Graph Ready
-                          </span>
-                        )}
-                      </div>
+                        </div>
+                      )}
                       {meta?.rating && (
                         <div className="absolute top-2.5 right-2.5">
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#0b0f19]/85 text-[#fcd34d] ring-1 ring-white/10 backdrop-blur-md flex items-center gap-1">
@@ -1206,7 +1188,7 @@ export default function HomePage() {
                           <span>{m.totalChapters} Ch.</span>
                           <span aria-hidden>·</span>
                           <span className="font-mono text-[10px] text-slate-500">
-                            {m.chapterNumberingSource}
+                            {formatNumberingSource(m.chapterNumberingSource)}
                           </span>
                         </div>
                       </div>
@@ -1225,8 +1207,8 @@ export default function HomePage() {
             {totalFiltered > mediaList.length && (
               <div className="mt-12 flex flex-col items-center justify-center gap-3">
                 <p className="text-xs text-slate-400 font-medium">
-                  Menampilkan <span className="text-white font-bold">{mediaList.length}</span> dari{" "}
-                  <span className="text-white font-bold">{totalFiltered}</span> cerita
+                  Showing <span className="text-white font-bold">{mediaList.length}</span> of{" "}
+                  <span className="text-white font-bold">{totalFiltered}</span> series
                 </p>
                 <button
                   type="button"
@@ -1234,7 +1216,7 @@ export default function HomePage() {
                   disabled={loadingMore}
                   className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-indigo-950/50 hover:shadow-indigo-500/25 ring-1 ring-white/10 transition-all cursor-pointer flex items-center gap-2"
                 >
-                  <span>{loadingMore ? "Memuat..." : "Tampilkan Lebih Banyak"}</span>
+                  <span>{loadingMore ? "Loading…" : "Show More"}</span>
                 </button>
               </div>
             )}

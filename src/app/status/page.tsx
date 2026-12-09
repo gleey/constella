@@ -21,9 +21,9 @@ interface MediaCoverage {
 }
 
 const TIER_LABELS = {
-  tier3: "Tier 3 — Relasi Aktif",
-  tier2: "Tier 2 — Karakter Saja",
-  tier1: "Tier 1 — Metadata Saja",
+  tier3: "Tier 3 — Relationship Graph",
+  tier2: "Tier 2 — Characters Only",
+  tier1: "Tier 1 — Metadata Only",
 } as const;
 
 const TIER_BADGE_STYLE = {
@@ -34,18 +34,18 @@ const TIER_BADGE_STYLE = {
 
 
 function formatRelativeTime(isoString: string | null): string {
-  if (!isoString) return "Belum pernah";
+  if (!isoString) return "Never";
   const date = new Date(isoString);
   const now = new Date();
   const diffMs = now.getTime() - date.getTime();
   const diffMin = Math.floor(diffMs / 60000);
   const diffHr = Math.floor(diffMin / 60);
   const diffDay = Math.floor(diffHr / 24);
-  if (diffMin < 1) return "Baru saja";
-  if (diffMin < 60) return `${diffMin} menit lalu`;
-  if (diffHr < 24) return `${diffHr} jam lalu`;
-  if (diffDay < 7) return `${diffDay} hari lalu`;
-  return date.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+  if (diffMin < 1) return "Just now";
+  if (diffMin < 60) return `${diffMin} minutes ago`;
+  if (diffHr < 24) return `${diffHr} hours ago`;
+  if (diffDay < 7) return `${diffDay} days ago`;
+  return date.toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" });
 }
 
 export default async function StatusPage() {
@@ -105,7 +105,7 @@ export default async function StatusPage() {
         <div className="mt-8 flex items-center gap-2.5">
           <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#818cf8]">
-            Status Katalog & Lore Coverage
+            Catalog & Lore Coverage
           </p>
         </div>
 
@@ -113,17 +113,17 @@ export default async function StatusPage() {
           Catalog & Lore Coverage
         </h1>
         <p className="mt-2 text-slate-400 max-w-2xl">
-          Memahami kedalaman data setiap seri. {stats.tier3} dari {stats.total} seri telah memiliki graph relasi
-          interaktif (Tier 3). Sisanya masih pada tahap pengumpulan karakter (Tier 2) atau metadata dasar (Tier 1).
+          Data depth for every series. {stats.tier3} of {stats.total} series have an interactive relationship
+          graph (Tier 3). The rest are at the character collection stage (Tier 2) or basic metadata only (Tier 1).
         </p>
 
         {/* Stats Cards */}
         <div className="mt-10 grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
-            { key: "total", label: "Total Seri", value: stats.total, dotClass: "bg-indigo-500/60" },
-            { key: "tier3", label: "Tier 3 — Relasi Aktif", value: stats.tier3, dotClass: "bg-emerald-500/60 animate-pulse" },
-            { key: "tier2", label: "Tier 2 — Karakter Saja", value: stats.tier2, dotClass: "bg-amber-500/60 animate-pulse" },
-            { key: "tier1", label: "Tier 1 — Metadata Saja", value: stats.tier1, dotClass: "bg-slate-500/60 animate-pulse" },
+            { key: "total", label: "Total Series", value: stats.total, dotClass: "bg-indigo-500/60" },
+            { key: "tier3", label: "Tier 3 — Relationship Graph", value: stats.tier3, dotClass: "bg-emerald-500/60 animate-pulse" },
+            { key: "tier2", label: "Tier 2 — Characters Only", value: stats.tier2, dotClass: "bg-amber-500/60 animate-pulse" },
+            { key: "tier1", label: "Tier 1 — Metadata Only", value: stats.tier1, dotClass: "bg-slate-500/60 animate-pulse" },
           ].map((s) => (
             <div
               key={s.key}
@@ -149,13 +149,13 @@ export default async function StatusPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Sync Katalog (Tier 1)
+                  Catalog Sync (Tier 1)
                 </span>
               </div>
               {syncStatus.syncMode === "catalog" && syncStatus.isRunning && (
                 <span className="flex items-center gap-1.5 text-[10px] font-bold text-indigo-400">
                   <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" />
-                  BERJALAN {syncStatus.progress}%
+                  RUNNING {syncStatus.progress}%
                 </span>
               )}
             </div>
@@ -171,13 +171,13 @@ export default async function StatusPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
                 </svg>
                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Sync Relasi & Lore (Tier 2)
+                  Relationship & Lore Sync (Tier 3)
                 </span>
               </div>
               {syncStatus.syncMode === "lore" && syncStatus.isRunning && (
                 <span className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-400">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  BERJALAN {syncStatus.progress}%
+                  RUNNING {syncStatus.progress}%
                 </span>
               )}
             </div>
@@ -190,7 +190,7 @@ export default async function StatusPage() {
         {/* Tier Legend */}
         <div className="mt-8 p-4 rounded-xl bg-white/[0.02] border border-white/5">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
-            Penjelasan Tier
+            Tier Definitions
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
             {["tier3", "tier2", "tier1"].map((tier) => (

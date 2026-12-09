@@ -62,12 +62,12 @@ export default async function AboutPage() {
           ))}
         </div>
 
-        {/* Atribusi Sumber Data & Lisensi (Wajib) */}
+        {/* Data source attribution & licensing (required) */}
         <div className="mt-10 rounded-2xl bg-[#0e1626]/80 ring-1 ring-white/10 p-6 sm:p-7 space-y-5">
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 rounded-full bg-indigo-400" />
             <h2 className="text-base font-bold text-white tracking-tight">
-              Atribusi Sumber Data &amp; Lisensi (Wajib)
+              Data Sources &amp; Licensing
             </h2>
           </div>
 
@@ -81,7 +81,7 @@ export default async function AboutPage() {
                 </span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Kredit penuh kepada{" "}
+                Full credit to the{" "}
                 <a
                   href="https://anilist.co"
                   target="_blank"
@@ -90,7 +90,7 @@ export default async function AboutPage() {
                 >
                   AniList API
                 </a>{" "}
-                untuk penyediaan metadata resmi judul, cover sampul, genre, negara asal, dan informasi status rilis manhwa &amp; manga.
+                for official title metadata, cover artwork, genres, country of origin, and release status for manhwa &amp; manga.
               </p>
             </div>
 
@@ -103,7 +103,7 @@ export default async function AboutPage() {
                 </span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Kredit penuh kepada komunitas penggemar di Fandom Wikis untuk sumber teks biografi profil karakter dan ringkasan alur cerita di bawah lisensi{" "}
+                Full credit to the fan communities on Fandom Wikis for character biography text and storyline summaries, used under the{" "}
                 <a
                   href="https://creativecommons.org/licenses/by-sa/3.0/"
                   target="_blank"
@@ -125,9 +125,7 @@ export default async function AboutPage() {
                 </span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Sumber cadangan karakter: artikel{" "}
-                <span className="font-medium">&quot;List of ... characters&quot;</span>{" "}
-                dan bagian karakter pada artikel seri, dipakai ketika wiki Fandom tidak memadai, di bawah lisensi{" "}
+                Fallback character source: &quot;List of ... characters&quot; articles and the character sections of series articles, used when a Fandom wiki is insufficient, under the{" "}
                 <a
                   href="https://creativecommons.org/licenses/by-sa/4.0/"
                   target="_blank"
@@ -149,8 +147,8 @@ export default async function AboutPage() {
                 </span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Sumber cadangan daftar karakter per media, nama alternatif, potret karakter, dan bio singkat, serta status rilis dan verifikasi identitas seri via mapping{" "}
-                <span className="font-mono text-[11px]">anilist/manga</span> —{" "}
+                Fallback source for per-media character rosters, alternative names, character portraits, and short bios, plus release status and series identity verification via the{" "}
+                <span className="font-mono text-[11px]">anilist/manga</span> mapping —{" "}
                 <a
                   href="https://kitsu.io"
                   target="_blank"
@@ -159,7 +157,7 @@ export default async function AboutPage() {
                 >
                   Kitsu
                 </a>
-                . Dipakai melalui API publik gratis sesuai{" "}
+                . Used through the free public API under the{" "}
                 <a
                   href="https://kitsu.io/terms"
                   target="_blank"
@@ -168,7 +166,38 @@ export default async function AboutPage() {
                 >
                   Kitsu Terms of Service
                 </a>
-                ; Kitsu tidak menyatakan lisensi data formal (database komunitas, backend berlisensi Apache-2.0).
+                ; Kitsu does not declare a formal data license (community database, Apache-2.0 licensed backend).
+              </p>
+            </div>
+
+            {/* Jikan / MyAnimeList Credit */}
+            <div className="p-4 rounded-xl bg-white/[0.03] border border-white/5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white">Jikan API (MyAnimeList)</span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                  Public API
+                </span>
+              </div>
+              <p className="text-slate-300 leading-relaxed">
+                Fallback character portraits and names when AniList, Fandom, and Kitsu have no match, sourced from MyAnimeList through the unofficial{" "}
+                <a
+                  href="https://jikan.moe"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-400 hover:text-blue-300 underline underline-offset-2 font-medium"
+                >
+                  Jikan REST API
+                </a>
+                . Character data remains the property of MyAnimeList and its contributors; used under the{" "}
+                <a
+                  href="https://jikan.moe/docs"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-400 hover:text-blue-300 underline underline-offset-2 font-medium"
+                >
+                  Jikan terms
+                </a>
+                .
               </p>
             </div>
 
@@ -181,9 +210,8 @@ export default async function AboutPage() {
                 </span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Jumlah bab terkini untuk seri yang masih{" "}
-                <span className="italic">ongoing</span>, ketika AniList tidak menyediakan angka (AniList melaporkan{" "}
-                <span className="font-mono text-[11px]">chapters: null</span> untuk seri yang belum tamat) —{" "}
+                Current chapter counts for ongoing series when AniList provides none (AniList reports{" "}
+                <span className="font-mono text-[11px]">chapters: null</span> for unfinished series) —{" "}
                 <a
                   href="https://api.mangaupdates.com"
                   target="_blank"
@@ -192,7 +220,7 @@ export default async function AboutPage() {
                 >
                   MangaUpdates
                 </a>
-                . Dipakai melalui API publik sesuai ketentuan MangaUpdates; database-nya dikompilasi oleh kontributor sukarelawan dan tidak menyatakan lisensi data formal.
+                . Used through the public API under MangaUpdates&apos; terms; its database is compiled by volunteer contributors and declares no formal data license.
               </p>
             </div>
 
@@ -205,8 +233,8 @@ export default async function AboutPage() {
                 </span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Cadangan jumlah bab &amp; status rilis ketika MangaUpdates sedang tidak dapat dihubungi (
-                <span className="italic">outage</span>) — jumlah bab diambil dari chapter tertinggi yang dirilis scanlation, dengan verifikasi identitas judul yang sama ketatnya —{" "}
+                Fallback chapter counts &amp; release status when MangaUpdates is unreachable (
+                <span className="italic">outage</span>) — the chapter count is taken from the highest released scanlation chapter, with the same strict title identity verification —{" "}
                 <a
                   href="https://api.mangadex.org/docs/"
                   target="_blank"
@@ -215,7 +243,7 @@ export default async function AboutPage() {
                 >
                   MangaDex
                 </a>
-                . Dipakai melalui API publik gratis sesuai{" "}
+                . Used through the free public API under the{" "}
                 <a
                   href="https://mangadex.org/compliance"
                   target="_blank"

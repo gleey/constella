@@ -31,6 +31,7 @@ import { fetchAltCharacterText, fetchAltCharacterRoster } from "./alt-sources";
 import { normalizeName, shouldMergeCharacters, canonicalizeName } from "./name-dedupe";
 import { saveMediaRelations } from "./media-relations";
 import { validateTemporalBounds } from "./temporal";
+import { lastAppearanceAfterDebut } from "./character-timeline";
 import { resolveTotalChapters } from "./chapter-count";
 import { acquireSyncLock, SYNC_LOCKS } from "./sync-lock";
 import { isBrokenImageUrl } from "./auto-sync";
@@ -497,10 +498,11 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
             : existing.debutKnown
               ? existing.introducedAtChapter
               : Math.max(1, Math.min(estimatedIntro, totalChapters));
-          const nextLastAppearance =
+          const candidateLast =
             resolvedLastAppearances[idx] !== null
               ? resolvedLastAppearances[idx]
               : existing.lastAppearanceChapter;
+          const nextLastAppearance = lastAppearanceAfterDebut(nextIntro, candidateLast);
           const nextProto = primaryMainName !== null ? isPrimaryMain : existing.isProtagonist;
           if (
             nextImage !== existing.imageUrl ||
@@ -536,7 +538,10 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
               aliases: c.aliases,
               imageUrl: finalImage || "",
               introducedAtChapter: estimatedIntro,
-              lastAppearanceChapter: resolvedLastAppearances[idx] ?? null,
+              lastAppearanceChapter: lastAppearanceAfterDebut(
+                estimatedIntro,
+                resolvedLastAppearances[idx] ?? null,
+              ),
               debutKnown: verifiedDebut !== null,
               isProtagonist: isPrimaryMain,
             },
@@ -1068,13 +1073,20 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
           // those rather than skipping the character entirely. The infobox
           // timeline is written here too so it isn't gated behind AI output.
           if (verifiedDebut !== null || verifiedLast !== null) {
+            const effectiveDebut = verifiedDebut ?? dbChar.introducedAtChapter;
+            const effectiveLast = lastAppearanceAfterDebut(
+              effectiveDebut,
+              verifiedLast ?? dbChar.lastAppearanceChapter,
+            );
             await prisma.character.update({
               where: { id: dbChar.id },
               data: {
                 ...(verifiedDebut !== null
                   ? { introducedAtChapter: verifiedDebut, debutKnown: true }
                   : {}),
-                ...(verifiedLast !== null ? { lastAppearanceChapter: verifiedLast } : {}),
+                ...(verifiedLast !== null || effectiveLast !== dbChar.lastAppearanceChapter
+                  ? { lastAppearanceChapter: effectiveLast }
+                  : {}),
               },
             });
           }
@@ -1085,13 +1097,20 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
           continue;
         }
 
+        const safeLast = lastAppearanceAfterDebut(
+          introduced,
+          verifiedLast ?? dbChar.lastAppearanceChapter,
+        );
+
         // Save debut chapter + last appearance
         await prisma.character.update({
           where: { id: dbChar.id },
           data: {
             introducedAtChapter: introduced,
             ...(verifiedDebut !== null ? { debutKnown: true } : {}),
-            ...(verifiedLast !== null ? { lastAppearanceChapter: verifiedLast } : {}),
+            ...(verifiedLast !== null || safeLast !== dbChar.lastAppearanceChapter
+              ? { lastAppearanceChapter: safeLast }
+              : {}),
           },
         });
 

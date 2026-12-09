@@ -93,12 +93,17 @@ export default function GraphCanvas({
 
     const target = cy.getElementById(focusNodeId);
     if (target && target.length > 0) {
-      cy.animate({
-        center: { eles: target },
-        zoom: 1.3,
-        duration: 500,
-        easing: "ease-out-cubic",
-      });
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        cy.center(target);
+        cy.zoom(1.3);
+      } else {
+        cy.animate({
+          center: { eles: target },
+          zoom: 1.3,
+          duration: 500,
+          easing: "ease-out-cubic",
+        });
+      }
       target.addClass("highlighted");
       const timer = setTimeout(() => {
         if (cyRef.current === cy && !cy.destroyed()) {

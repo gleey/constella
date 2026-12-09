@@ -25,9 +25,9 @@ function getTier(media: MediaCoverage): "tier3" | "tier2" | "tier1" {
 }
 
 const TIER_LABELS = {
-  tier3: "Tier 3 — Relasi Aktif",
-  tier2: "Tier 2 — Karakter Saja",
-  tier1: "Tier 1 — Metadata Saja",
+  tier3: "Tier 3 — Relationship Graph",
+  tier2: "Tier 2 — Characters Only",
+  tier1: "Tier 1 — Metadata Only",
 } as const;
 
 const TIER_SHORT = {
@@ -163,7 +163,7 @@ export default function StatusClient({ initialMedia, initialTotal }: StatusClien
                   : "bg-white/5 hover:bg-white/10 text-slate-300 ring-1 ring-white/10"
               }`}
             >
-              {f === "all" ? "Semua" : TIER_SHORT[f as keyof typeof TIER_SHORT]}
+              {f === "all" ? "All" : TIER_SHORT[f as keyof typeof TIER_SHORT]}
             </button>
           ))}
         </div>
@@ -184,7 +184,7 @@ export default function StatusClient({ initialMedia, initialTotal }: StatusClien
             type="search"
             value={search}
             onChange={(e) => handleSearchChange(e.target.value)}
-            placeholder="Cari judul..."
+            placeholder="Search titles..."
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111827] border border-white/10 text-white placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-indigo-500/50 text-sm"
           />
         </div>
@@ -192,8 +192,8 @@ export default function StatusClient({ initialMedia, initialTotal }: StatusClien
 
       {/* Results count */}
       <p className="text-sm text-slate-400">
-        Menampilkan <span className="text-white font-semibold">{items.length}</span> dari{" "}
-        <span className="text-white font-semibold">{total}</span> seri
+        Showing <span className="text-white font-semibold">{items.length}</span> of{" "}
+        <span className="text-white font-semibold">{total}</span> series
         {filter !== "all" && (
           <>
             &nbsp;|&nbsp;
@@ -214,7 +214,7 @@ export default function StatusClient({ initialMedia, initialTotal }: StatusClien
       ) : items.length === 0 ? (
         <div className="p-14 text-center rounded-2xl bg-white/[0.03] ring-1 ring-white/10">
           <p className="text-slate-300 text-sm font-medium mb-4">
-            Tidak ada seri yang cocok dengan filter atau pencarian.
+            No series match the current filter or search.
           </p>
           <button
             onClick={() => {
@@ -276,13 +276,13 @@ export default function StatusClient({ initialMedia, initialTotal }: StatusClien
                         <span>{m.totalChapters} Ch.</span>
                         <span aria-hidden>·</span>
                         <span className="font-mono text-[10px] text-slate-500">
-                          {m.characterCount} Karakter
+                          {m.characterCount} characters
                         </span>
                         {m.relationshipCount > 0 && (
                           <>
                             <span aria-hidden>·</span>
                             <span className="font-mono text-[10px] text-emerald-400 font-semibold">
-                              {m.relationshipCount} Relasi
+                              {m.relationshipCount} relations
                             </span>
                           </>
                         )}
@@ -290,7 +290,7 @@ export default function StatusClient({ initialMedia, initialTotal }: StatusClien
                     </div>
 
                     <div className="pt-2.5 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-[#a5b4fc]">
-                      <span>Buka Graph</span>
+                      <span>Open Graph</span>
                       <svg
                         viewBox="0 0 24 24"
                         fill="none"
@@ -312,8 +312,8 @@ export default function StatusClient({ initialMedia, initialTotal }: StatusClien
           {total > items.length && (
             <div className="mt-10 flex flex-col items-center justify-center gap-3">
               <p className="text-xs text-slate-400 font-medium">
-                Menampilkan <span className="text-white font-bold">{items.length}</span> dari{" "}
-                <span className="text-white font-bold">{total}</span> seri
+                Showing <span className="text-white font-bold">{items.length}</span> of{" "}
+                <span className="text-white font-bold">{total}</span> series
               </p>
               <button
                 type="button"
@@ -321,7 +321,7 @@ export default function StatusClient({ initialMedia, initialTotal }: StatusClien
                 disabled={loadingMore}
                 className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-indigo-950/50 hover:shadow-indigo-500/25 ring-1 ring-white/10 transition-all cursor-pointer flex items-center gap-2"
               >
-                <span>{loadingMore ? "Memuat..." : "Tampilkan Lebih Banyak"}</span>
+                <span>{loadingMore ? "Loading..." : "Show More"}</span>
               </button>
             </div>
           )}

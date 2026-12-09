@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import AdminCharacterEditor from "@/components/AdminCharacterEditor";
+import AdminDataHealth from "@/components/AdminDataHealth";
+import { SITE_PAGE_SLUGS, type SitePageSlug } from "@/lib/site-page";
 
 /**
  * Build the login URL for the CURRENT admin surface. When the admin UI is
@@ -123,7 +125,7 @@ function SyncLogLine({ log }: { log: string }) {
 }
 
 export default function AdminPage() {
-  const [activeTab, setActiveTab] = useState<"catalog" | "ingest" | "review" | "live" | "pages">("catalog");
+  const [activeTab, setActiveTab] = useState<"catalog" | "ingest" | "review" | "live" | "pages" | "health">("catalog");
   const [mediaList, setMediaList] = useState<MediaItem[]>([]);
   const [catalogSearchQuery, setCatalogSearchQuery] = useState("");
   const [selectedMediaId, setSelectedMediaId] = useState<string>("");
@@ -132,8 +134,8 @@ export default function AdminPage() {
   const [bgStatus, setBgStatus] = useState<BackgroundSyncStatus | null>(null);
   const [deletingMediaId, setDeletingMediaId] = useState<string | null>(null);
 
-  // Editable site pages (About)
-  const [pageSlug, setPageSlug] = useState<"about" | "methodology">("about");
+  // Editable public site pages
+  const [pageSlug, setPageSlug] = useState<SitePageSlug>("about");
   const [pageTitle, setPageTitle] = useState("");
   const [pageContent, setPageContent] = useState("");
   const [pageStatus, setPageStatus] = useState<string | null>(null);
@@ -295,8 +297,7 @@ export default function AdminPage() {
     return () => clearInterval(interval);
   }, [bgStatus?.isRunning, loadMedia]);
 
-  // Load editable page content when the Pages tab is opened or the selected
-  // page (about / methodology) changes.
+  // Load editable page content when the Pages tab or selected page changes.
   useEffect(() => {
     if (activeTab !== "pages") return;
     let active = true;
@@ -334,7 +335,7 @@ export default function AdminPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        setPageStatus(`Saved. The ${pageSlug === "about" ? "About" : "Methodology"} page is updated.`);
+        setPageStatus(`Saved. Public page /${pageSlug} is updated.`);
       } else {
         setPageStatus(`Save failed: ${data.error}`);
       }
@@ -1133,6 +1134,20 @@ export default function AdminPage() {
                 <path d="m9 14 2 2 4-4" />
               </svg>
               Draft Reviews
+            </button>
+            <button
+              onClick={() => setActiveTab("health")}
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors ${
+                activeTab === "health"
+                  ? "bg-white/[0.08] text-[#a5b4fc] ring-1 ring-white/10"
+                  : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
+              }`}
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              Data Health
             </button>
             <button
               onClick={() => setActiveTab("pages")}
@@ -2147,6 +2162,8 @@ export default function AdminPage() {
           </div>
         )}
 
+        {activeTab === "health" && <AdminDataHealth />}
+
         {activeTab === "pages" && (
           <div className="space-y-6">
             <div>
@@ -2159,7 +2176,7 @@ export default function AdminPage() {
 
             <div className="rounded-2xl bg-white/[0.03] p-5 ring-1 ring-white/10 space-y-4">
               <div className="flex items-center gap-2">
-                {(["about", "methodology"] as const).map((slug) => (
+                {SITE_PAGE_SLUGS.map((slug) => (
                   <button
                     key={slug}
                     onClick={() => setPageSlug(slug)}
@@ -2233,7 +2250,7 @@ export default function AdminPage() {
                 <span className="text-xs text-slate-500">
                   {loadingPage
                     ? "Loading current content..."
-                    : `Public ${pageSlug === "about" ? "About" : "Methodology"} page updates on save.`}
+                    : `Public /${pageSlug} updates on save.`}
                 </span>
               </div>
             </div>

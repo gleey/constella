@@ -59,7 +59,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link href="/status" className="hover:text-indigo-300 transition-colors">
-                  Status Katalog & Lore
+                  Catalog & Lore Status
                 </Link>
               </li>
             </ul>
@@ -167,7 +167,16 @@ export default function Footer() {
               >
                 Kitsu ToS
               </a>
-              ).
+              ) and the{" "}
+              <a
+                href="https://jikan.moe"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
+              >
+                Jikan API
+              </a>
+              .
             </p>
             <p className="text-xs text-slate-400 leading-relaxed">
               Live chapter counts for ongoing series come from the{" "}

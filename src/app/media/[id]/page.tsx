@@ -9,6 +9,7 @@ import CharacterSearch from "@/components/CharacterSearch";
 import FloatingPanel from "@/components/FloatingPanel";
 import type { GraphResponse, GraphNode } from "@/lib/types";
 import { RELATION_CATEGORIES } from "@/lib/relations";
+import { formatNumberingSource } from "@/lib/chapter-numbering";
 
 interface MediaHeader {
   id: string;
@@ -29,15 +30,6 @@ interface MediaRelation {
   mediaId: string | null;
 }
 
-/** Plain-language labels for the internal chapter-numbering codes. */
-const NUMBERING_LABELS: Record<string, string> = {
-  anilist: "AniList",
-  official_en: "Official English",
-  raw_kr: "Raw Korean",
-  raw_jp: "Raw Japanese",
-  scanlation: "Scanlation",
-};
-
 export default function MediaGraphPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const mediaId = resolvedParams.id;
@@ -56,7 +48,22 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
   const [loading, setLoading] = useState(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
+  const [copiedChapter, setCopiedChapter] = useState<number | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
   const graphCacheRef = useRef<Map<number, GraphResponse>>(new Map());
+
+  // Keep shared/back/forward URLs aligned without triggering a Next.js navigation.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("chapter") === String(chapter)) return;
+    url.searchParams.set("chapter", String(chapter));
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+  }, [mediaId, chapter]);
 
   // Reset client cache when navigating between series
   useEffect(() => {
@@ -90,7 +97,7 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
     }
     loadMedia();
     return () => controller.abort();
-  }, [mediaId]);
+  }, [mediaId, retryKey]);
 
   // Fetch graph data on chapter change (with client cache + AbortController)
   useEffect(() => {
@@ -130,7 +137,7 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
     }
     fetchGraph();
     return () => controller.abort();
-  }, [mediaId, chapter]);
+  }, [mediaId, chapter, retryKey]);
 
   // Keyboard navigation for chapters
   useEffect(() => {
@@ -161,6 +168,25 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
   const handleFocusRelated = (partnerId: string) => {
     setSelectedNodeId(partnerId);
     setFocusNodeId(partnerId);
+  };
+
+  const retryLoad = () => {
+    graphCacheRef.current.delete(chapter);
+    setLoadError(false);
+    setLoading(true);
+    setRetryKey((key) => key + 1);
+  };
+
+  const copyChapterLink = async () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("chapter", String(chapter));
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setCopiedChapter(chapter);
+      setCopyFailed(false);
+    } catch {
+      setCopyFailed(true);
+    }
   };
 
   return (
@@ -202,7 +228,7 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
                     {media.type}
                   </span>
                   <span className="truncate">
-                    Chapters: {NUMBERING_LABELS[media.chapterNumberingSource] ?? media.chapterNumberingSource}
+                    Chapters: {formatNumberingSource(media.chapterNumberingSource)}
                   </span>
                 </div>
                 {media.relations.length > 0 && (
@@ -222,7 +248,7 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
                       ) : (
                         <span
                           key={r.anilistId}
-                          title="Seri terkait belum ada di katalog"
+                          title="Related series is not in the catalog yet"
                           className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 opacity-50 truncate max-w-full"
                         >
                           <span className="font-semibold shrink-0">
@@ -251,8 +277,18 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
           )}
         </div>
 
-        {/* Character search */}
+        {/* Chapter sharing and character search */}
         <div className="col-start-2 row-start-1 sm:col-start-3 justify-self-end flex items-center gap-2">
+          {media && (
+            <button
+              type="button"
+              onClick={copyChapterLink}
+              className="h-9 rounded-full bg-white/5 px-3 text-[11px] font-semibold text-slate-300 ring-1 ring-white/10 transition-colors hover:bg-white/10 hover:text-white"
+              title={copyFailed ? "Clipboard unavailable. Copy the URL from the address bar." : "Copy a link to this chapter"}
+            >
+              {copiedChapter === chapter ? "Copied!" : copyFailed ? "Copy failed" : "Share chapter"}
+            </button>
+          )}
           {data && (
             <CharacterSearch
               nodes={data.nodes}
@@ -267,38 +303,38 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
       <main className="relative flex-1 w-full h-full overflow-hidden p-3 bg-[#0b0f19] aurora">
         {notFoundError && (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0b0f19]/90 text-slate-300 px-4 text-center">
-            <p className="text-lg font-bold text-white">Seri tidak ditemukan</p>
+            <p className="text-lg font-bold text-white">Series not found</p>
             <p className="text-xs text-slate-400 mt-1 max-w-sm">
-              ID seri tidak valid atau sudah dihapus dari katalog.
+              This series ID is invalid or no longer exists in the catalog.
             </p>
             <Link
               href="/#catalog"
               className="mt-4 px-4 py-2 rounded-full bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 text-xs font-semibold ring-1 ring-indigo-500/40 transition-colors"
             >
-              Kembali ke Katalog
+              Back to Catalog
             </Link>
           </div>
         )}
 
         {!notFoundError && loadError && !data && (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0b0f19]/90 text-slate-300 px-4 text-center">
-            <p className="text-lg font-bold text-white">Gagal memuat peta karakter</p>
+            <p className="text-lg font-bold text-white">Unable to load the character map</p>
             <p className="text-xs text-slate-400 mt-1 max-w-sm">
-              Koneksi ke server terganggu. Coba muat ulang halaman atau kembali ke katalog.
+              The server could not be reached. Retry the request or return to the catalog.
             </p>
             <div className="mt-4 flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={retryLoad}
                 className="px-4 py-2 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer"
               >
-                Muat Ulang
+                Retry
               </button>
               <Link
                 href="/#catalog"
                 className="px-4 py-2 rounded-full bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-semibold ring-1 ring-white/10 transition-colors"
               >
-                Kembali ke Katalog
+                Back to Catalog
               </Link>
             </div>
           </div>
@@ -313,6 +349,15 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
             <p className="text-xs text-slate-500 mt-1">
               Chapter {chapter}
             </p>
+          </div>
+        )}
+
+        {!notFoundError && loadError && data && (
+          <div className="absolute inset-x-3 top-3 z-30 mx-auto flex max-w-xl items-center justify-between gap-3 rounded-xl bg-rose-950/90 px-4 py-3 text-xs text-rose-100 ring-1 ring-rose-500/30" role="alert">
+            <span>Chapter {chapter} could not be loaded. The previous graph is still visible.</span>
+            <button type="button" onClick={retryLoad} className="shrink-0 rounded-full bg-white/10 px-3 py-1.5 font-semibold hover:bg-white/20">
+              Retry
+            </button>
           </div>
         )}
 
@@ -388,6 +433,10 @@ export default function MediaGraphPage({ params }: { params: Promise<{ id: strin
               onClose={() => setSelectedNodeId(null)}
               onFocusNode={handleFocusRelated}
             />
+
+            <p className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#0d1322]/80 px-3 py-1.5 text-[10px] text-slate-500 ring-1 ring-white/5">
+              Drag to pan · Scroll to zoom · Click a character · Use ← → for chapters
+            </p>
           </>
         )}
       </main>

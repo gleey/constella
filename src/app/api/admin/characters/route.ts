@@ -115,6 +115,19 @@ export async function PATCH(req: NextRequest) {
     data.lastAppearanceChapter = last;
   }
 
+  if (
+    introduced !== undefined &&
+    introduced !== null &&
+    body.lastAppearanceChapter === undefined &&
+    character.lastAppearanceChapter !== null &&
+    character.lastAppearanceChapter < introduced
+  ) {
+    return NextResponse.json(
+      { error: "Update the last appearance together with the later debut chapter" },
+      { status: 400 },
+    );
+  }
+
   const descriptionRows = Array.isArray(body.descriptions) ? (body.descriptions as PhaseInput[]) : null;
   if (descriptionRows) {
     for (const row of descriptionRows) {

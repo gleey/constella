@@ -19,6 +19,8 @@ export async function GET(req: NextRequest) {
     lastAppearanceMissing,
     mediaWithoutCharacters,
     pendingDrafts,
+    invalidTimelineCount,
+    invalidTimelines,
   ] = await Promise.all([
     prisma.media.count(),
     prisma.character.count(),
@@ -26,6 +28,25 @@ export async function GET(req: NextRequest) {
     prisma.character.count({ where: { lastAppearanceChapter: null } }),
     prisma.media.count({ where: { characters: { none: {} } } }),
     prisma.draftIngestion.count({ where: { status: { in: ["PENDING", "UNRESOLVED"] } } }),
+    prisma.character.count({
+      where: {
+        lastAppearanceChapter: { lt: prisma.character.fields.introducedAtChapter },
+      },
+    }),
+    prisma.character.findMany({
+      where: {
+        lastAppearanceChapter: { lt: prisma.character.fields.introducedAtChapter },
+      },
+      select: {
+        id: true,
+        name: true,
+        introducedAtChapter: true,
+        lastAppearanceChapter: true,
+        media: { select: { title: true } },
+      },
+      orderBy: [{ media: { title: "asc" } }, { name: "asc" }],
+      take: 20,
+    }),
   ]);
 
   const recentlySynced = await prisma.media.findMany({
@@ -42,6 +63,14 @@ export async function GET(req: NextRequest) {
     lastAppearanceMissing,
     mediaWithoutCharacters,
     pendingDrafts,
+    invalidTimelineCount,
+    invalidTimelines: invalidTimelines.map((c) => ({
+      id: c.id,
+      name: c.name,
+      mediaTitle: c.media.title,
+      introducedAtChapter: c.introducedAtChapter,
+      lastAppearanceChapter: c.lastAppearanceChapter,
+    })),
     debutCoverage:
       totalCharacters > 0
         ? Math.round(((totalCharacters - debutUnknown) / totalCharacters) * 1000) / 10
@@ -53,4 +82,19 @@ export async function GET(req: NextRequest) {
       characters: m._count.characters,
     })),
   });
+}
+
+/** Clear contradictory lastAppearanceChapter values (< introducedAtChapter). */
+export async function POST(req: NextRequest) {
+  const denied = requireAdmin(req);
+  if (denied) return denied;
+
+  const result = await prisma.character.updateMany({
+    where: {
+      lastAppearanceChapter: { lt: prisma.character.fields.introducedAtChapter },
+    },
+    data: { lastAppearanceChapter: null },
+  });
+
+  return NextResponse.json({ cleared: result.count });
 }

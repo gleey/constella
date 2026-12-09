@@ -21,6 +21,7 @@ import { validateTemporalBounds } from "@/lib/temporal";
 import { shouldMergeCharacters, canonicalizeName } from "@/lib/name-dedupe";
 import { isBrokenImageUrl } from "@/lib/auto-sync";
 import { requireAdmin } from "@/lib/admin-auth";
+import { lastAppearanceAfterDebut } from "@/lib/character-timeline";
 
 export async function POST(req: NextRequest) {
   const denied = requireAdmin(req);
@@ -238,6 +239,10 @@ export async function POST(req: NextRequest) {
             where: { id: character.id },
             data: {
               introducedAtChapter: parsed.introducedAtChapter || 1,
+              lastAppearanceChapter: lastAppearanceAfterDebut(
+                parsed.introducedAtChapter || 1,
+                character.lastAppearanceChapter,
+              ),
               debutKnown: true,
             },
           });

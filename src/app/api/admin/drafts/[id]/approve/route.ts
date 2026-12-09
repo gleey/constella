@@ -14,6 +14,7 @@ import { validateTemporalBounds, TemporalValidationError } from "@/lib/temporal"
 import { resolveCharacterName, resolveFactionName } from "@/lib/name-resolution";
 import type { GeminiParsedCharacter } from "@/lib/gemini";
 import { requireAdmin } from "@/lib/admin-auth";
+import { lastAppearanceAfterDebut } from "@/lib/character-timeline";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -104,7 +105,14 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
       // Update character's introducedAtChapter — nilai dari parse LLM, terverifikasi.
       await tx.character.update({
         where: { id: character.id },
-        data: { introducedAtChapter: parsed.introducedAtChapter, debutKnown: true },
+        data: {
+          introducedAtChapter: parsed.introducedAtChapter,
+          lastAppearanceChapter: lastAppearanceAfterDebut(
+            parsed.introducedAtChapter,
+            character.lastAppearanceChapter,
+          ),
+          debutKnown: true,
+        },
       });
 
       // Write descriptions
