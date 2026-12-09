@@ -321,6 +321,7 @@ export default function HomePage() {
   const preventCardClickRef = useRef(false);
   const dragStartX = useRef(0);
   const dragStartScrollLeft = useRef(0);
+  const loopWidthRef = useRef(0);
 
   // Close search dropdown on outside click
   useEffect(() => {
@@ -409,8 +410,11 @@ export default function HomePage() {
   useEffect(() => {
     if (carouselRef.current && featuredMedia.length > 0) {
       const el = carouselRef.current;
-      const targetScroll = (el.scrollWidth - el.clientWidth) / 2;
-      el.scrollLeft = Math.max(0, targetScroll);
+      const singleSetWidth = el.scrollWidth / 3;
+      if (singleSetWidth > 0) {
+        el.scrollLeft = singleSetWidth + (singleSetWidth - el.clientWidth) / 2;
+        loopWidthRef.current = singleSetWidth;
+      }
     }
   }, [featuredMedia.length]);
   useEffect(() => {
@@ -537,6 +541,34 @@ export default function HomePage() {
     return pool.slice(0, 4);
   }, [featuredMedia]);
 
+  // Triple featured media for infinite seamless looping
+  const loopedFeaturedMedia = useMemo(() => {
+    if (featuredMedia.length === 0) return [];
+    return [...featuredMedia, ...featuredMedia, ...featuredMedia];
+  }, [featuredMedia]);
+
+  // Auto-scroll to the middle set on mount
+  useEffect(() => {
+    if (carouselRef.current && featuredMedia.length > 0) {
+      const el = carouselRef.current;
+      const singleSetWidth = el.scrollWidth / 3;
+      el.scrollLeft = singleSetWidth + (singleSetWidth - el.clientWidth) / 2;
+      loopWidthRef.current = singleSetWidth;
+    }
+  }, [featuredMedia.length]);
+
+  // Handle infinite scroll wrapping on scroll event
+  const handleCarouselScroll = () => {
+    const el = carouselRef.current;
+    if (!el || loopWidthRef.current === 0) return;
+    const singleWidth = loopWidthRef.current;
+    if (el.scrollLeft < singleWidth * 0.5) {
+      el.scrollLeft += singleWidth;
+    } else if (el.scrollLeft > singleWidth * 2.5) {
+      el.scrollLeft -= singleWidth;
+    }
+  };
+
   const scrollLeft = () => {
     if (carouselRef.current) {
       carouselRef.current.scrollBy({ left: -carouselRef.current.clientWidth * 0.85, behavior: "smooth" });
@@ -608,9 +640,10 @@ export default function HomePage() {
                 />
               ))}
             </div>
-          ) : featuredMedia.length > 0 ? (
+          ) : loopedFeaturedMedia.length > 0 ? (
             <div
               ref={carouselRef}
+              onScroll={handleCarouselScroll}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
@@ -620,11 +653,11 @@ export default function HomePage() {
               }`}
               style={{ scrollSnapType: isDragging ? "none" : "x mandatory" }}
             >
-              {featuredMedia.map((item) => {
+              {loopedFeaturedMedia.map((item, idx) => {
                 const meta = MEDIA_META[item.title];
                 return (
                   <Link
-                    key={item.id}
+                    key={`${item.id}-${idx}`}
                     href={`/media/${item.id}`}
                     onClick={(e) => {
                       if (preventCardClickRef.current) {
