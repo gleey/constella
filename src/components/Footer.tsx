@@ -62,6 +62,21 @@ export default function Footer() {
                   Catalog & Lore Status
                 </Link>
               </li>
+              <li>
+                <Link href="/dmca" className="hover:text-indigo-300 transition-colors">
+                  DMCA Policy
+                </Link>
+              </li>
+              <li>
+                <Link href="/privacy" className="hover:text-indigo-300 transition-colors">
+                  Privacy Policy
+                </Link>
+              </li>
+              <li>
+                <Link href="/terms" className="hover:text-indigo-300 transition-colors">
+                  Terms of Service
+                </Link>
+              </li>
             </ul>
           </div>
 
