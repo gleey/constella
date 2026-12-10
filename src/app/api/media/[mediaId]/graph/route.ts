@@ -24,14 +24,20 @@ export async function GET(
   const { mediaId } = await params;
   const chapterParam = req.nextUrl.searchParams.get("chapter");
 
-  if (!chapterParam || isNaN(Number(chapterParam))) {
+  if (!chapterParam || !/^\d+$/.test(chapterParam)) {
     return NextResponse.json(
-      { error: "Query parameter 'chapter' (integer) is required." },
+      { error: "Query parameter 'chapter' (positive integer) is required." },
       { status: 400 },
     );
   }
 
-  const chapter = parseInt(chapterParam, 10);
+  const chapter = Number(chapterParam);
+  if (!Number.isInteger(chapter) || chapter <= 0) {
+    return NextResponse.json(
+      { error: "Chapter must be a positive integer." },
+      { status: 400 },
+    );
+  }
 
   // Validate media exists
   const media = await prisma.media.findUnique({
@@ -219,7 +225,7 @@ export async function GET(
       name: c.name,
       imageUrl: c.imageUrl,
       debutChapter: cross ? Math.min(c.introducedAtChapter, cross.chapter) : c.introducedAtChapter,
-      lastAppearanceChapter: c.lastAppearanceChapter ?? null,
+      lastAppearanceChapter: c.lastAppearanceChapter !== null && c.lastAppearanceChapter <= chapter ? c.lastAppearanceChapter : null,
       debutKnown: c.debutKnown || (cross?.known ?? false),
       isProtagonist: c.isProtagonist,
       status,

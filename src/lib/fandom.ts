@@ -2237,6 +2237,50 @@ export async function fetchFandomCategoryCharactersPaginated(
 
 // ── Character debut chapter ─────────────────────────────────────────────
 
+/**
+ * Wikis whose series restart the chapter count each season/volume while the
+ * catalog keeps one continuous total. Index = season - 1; value = chapters
+ * published before that season starts, so `Vol.3 Chapter 235` in Tower of God
+ * maps to 417 + 235 = 652 (matching totalChapters).
+ */
+const SEASON_CHAPTER_OFFSETS: Record<string, number[]> = {
+  towerofgod: [0, 79, 417],
+};
+
+/** Season/volume prefix before a chapter reference ("Vol.3 Chapter 235"). */
+export function parseSeasonChapterRef(raw: string): { season: number; chapter: number } | null {
+  const m = /(?:vol(?:ume)?\.?\s*(\d{1,2})|season\s*(\d{1,2}))[\s\S]{0,16}?(?:chapters?|ch\.?|episodes?|ep\.?)\s*(\d{1,4})/i.exec(
+    raw,
+  );
+  if (!m) return null;
+  const season = Number(m[1] ?? m[2]);
+  const chapter = Number(m[3]);
+  if (!Number.isInteger(season) || !Number.isInteger(chapter)) return null;
+  return { season, chapter };
+}
+
+/** Map a season-scoped chapter to the catalog's continuous numbering. */
+function resolveSeasonChapter(
+  subdomain: string | null | undefined,
+  context: string,
+  chapter: number,
+): number {
+  const offsets = subdomain ? SEASON_CHAPTER_OFFSETS[subdomain.toLowerCase()] : undefined;
+  if (!offsets) return chapter;
+  const ref = parseSeasonChapterRef(context);
+  if (!ref || ref.season < 1 || ref.season > offsets.length) return chapter;
+  return offsets[ref.season - 1] + chapter;
+}
+
+/** Continuous chapter for a season-prefixed reference, or null. */
+function seasonChapter(subdomain: string | null | undefined, raw: string): number | null {
+  const offsets = subdomain ? SEASON_CHAPTER_OFFSETS[subdomain.toLowerCase()] : undefined;
+  if (!offsets) return null;
+  const ref = parseSeasonChapterRef(raw);
+  if (!ref || ref.season < 1 || ref.season > offsets.length) return null;
+  return offsets[ref.season - 1] + ref.chapter;
+}
+
 /** Infobox fields that state where a character first appears in the comic. */
 const DEBUT_CHAPTER_FIELDS = new Set([
   "manhwa",
@@ -2260,7 +2304,12 @@ const DEBUT_EPISODE_FIELDS = new Set([
   "episode",
 ]);
 
-function extractEarliestDebutNumber(key: string, value: string, allowBare: boolean): number | null {
+function extractEarliestDebutNumber(
+  key: string,
+  value: string,
+  allowBare: boolean,
+  subdomain?: string | null,
+): number | null {
   const segments = value.split(/\r?\n|<br\s*\/?>/i).map((s) => s.trim()).filter(Boolean);
   const isComicSeg = (s: string) => /\{\{\s*(?:WB|WT|MG|MH|Comic|Webtoon|Manhwa|Manga)\s*\}\}|\(\s*(?:Webtoon|Manhwa|Manga|Comic)\s*\)|\b(?:Webtoon|Manhwa|Manga)\s*:/i.test(s);
   const isAnimeSeg = (s: string) => /\{\{\s*(?:AN|Anime)\s*\}\}|\(\s*Anime\s*\)|\bAnime\s*:/i.test(s);
@@ -2275,7 +2324,13 @@ function extractEarliestDebutNumber(key: string, value: string, allowBare: boole
   const scan = (pattern: RegExp): number | null => {
     let best: number | null = null;
     for (const m of scoped.matchAll(pattern)) {
-      const n = Number(m[1]);
+      const start = m.index ?? 0;
+      // Season prefix may sit just before the chapter tag.
+      const ctx = scoped.slice(Math.max(0, start - 24), start + m[0].length);
+      const seasonRef = parseSeasonChapterRef(ctx);
+      const n = seasonRef
+        ? resolveSeasonChapter(subdomain, ctx, seasonRef.chapter)
+        : Number(m[1] ?? m[2] ?? m[3]);
       if (Number.isInteger(n) && n >= 1) best = best === null ? n : Math.min(best, n);
     }
     return best;
@@ -2300,7 +2355,7 @@ function extractEarliestDebutNumber(key: string, value: string, allowBare: boole
  * Only debut-labelled fields are read. Free-scanning body prose would turn
  * "(As of Episode 66)" in an occupation row into a fake debut chapter.
  */
-export function parseDebutFromWikitext(wikitext: string): number | null {
+export function parseDebutFromWikitext(wikitext: string, subdomain?: string | null): number | null {
   const normalize = (s: string) => s.trim().toLowerCase().replace(/[\s_-]+/g, "_");
   // Some infoboxes keep several params on one physical line
   // (`|affiliations = X|first_appearance = [[...`); break before any
@@ -2321,10 +2376,10 @@ export function parseDebutFromWikitext(wikitext: string): number | null {
     const value = line.slice(eq + 1).split(/\n\s*}}/)[0];
 
     if (DEBUT_CHAPTER_FIELDS.has(key)) {
-      const n = extractEarliestDebutNumber(key, value, key === "debut" || key === "chapter" || key === "manhwa" || key === "manga" || key === "webtoon");
+      const n = extractEarliestDebutNumber(key, value, key === "debut" || key === "chapter" || key === "manhwa" || key === "manga" || key === "webtoon", subdomain);
       if (n !== null) bestChapter = bestChapter === null ? n : Math.min(bestChapter, n);
     } else if (DEBUT_EPISODE_FIELDS.has(key)) {
-      const n = extractEarliestDebutNumber(key, value, true);
+      const n = extractEarliestDebutNumber(key, value, true, subdomain);
       if (n !== null) bestEpisode = bestEpisode === null ? n : Math.min(bestEpisode, n);
     }
   }
@@ -2345,7 +2400,10 @@ const LAST_APPEARANCE_FIELDS = new Set([
  * Same field splitting and anime/novel scoping as the debut parser, but takes
  * the maximum rather than the minimum (a multi-work field's last entry).
  */
-export function parseLastAppearanceFromWikitext(wikitext: string): number | null {
+export function parseLastAppearanceFromWikitext(
+  wikitext: string,
+  subdomain?: string | null,
+): number | null {
   const normalize = (s: string) => s.trim().toLowerCase().replace(/[\s_-]+/g, "_");
   const fields = wikitext
     .replace(/<!--[\s\S]*?-->/g, "")
@@ -2362,7 +2420,7 @@ export function parseLastAppearanceFromWikitext(wikitext: string): number | null
     const value = line.slice(eq + 1).split(/\n\s*}}/)[0];
 
     if (LAST_APPEARANCE_FIELDS.has(key)) {
-      const n = extractEarliestDebutNumber(key, value, false);
+      const n = extractEarliestDebutNumber(key, value, false, subdomain);
       if (n !== null) bestChapter = bestChapter === null ? n : Math.max(bestChapter, n);
     }
   }
@@ -2551,6 +2609,7 @@ export interface WikiCharacterTimeline {
 export function parseRenderedAppearance(
   html: string,
   which: "first" | "last",
+  subdomain?: string | null,
 ): number | null {
   const key = which === "first" ? "first_appearance" : "last_appearance";
   const cell = new RegExp(
@@ -2566,6 +2625,10 @@ export function parseRenderedAppearance(
     : label
       ? `Chapter ${label[1]}`
       : "";
+
+  const resolved = seasonChapter(subdomain, raw);
+  if (resolved !== null) return resolved;
+
   const nums = [...raw.matchAll(/(?:chapters?|ch\.?)\s*(\d{1,4})\b/gi)]
     .map((m) => Number(m[1]))
     .filter((n) => Number.isInteger(n) && n >= 1);
@@ -2622,11 +2685,11 @@ export async function fetchCharacterTimeline(
     const rendered = await fetchRenderedInfobox(subdomain, title);
     const wt = await expandInfoboxTemplates(subdomain, raw);
     const debut =
-      (rendered ? parseRenderedAppearance(rendered, "first") : null) ??
+      (rendered ? parseRenderedAppearance(rendered, "first", subdomain) : null) ??
       parseDebutFromWikitext(wt);
     const lastAppearance =
-      (rendered ? parseRenderedAppearance(rendered, "last") : null) ??
-      parseLastAppearanceFromWikitext(wt);
+      (rendered ? parseRenderedAppearance(rendered, "last", subdomain) : null) ??
+      parseLastAppearanceFromWikitext(wt, subdomain);
     if (debut !== null || lastAppearance !== null) {
       const timeline = { debut, lastAppearance };
       cacheSet(cacheKey, timeline, FANDOM_CACHE_TTL);
