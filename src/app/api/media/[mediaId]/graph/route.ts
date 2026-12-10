@@ -7,6 +7,7 @@ import {
   factionVisibleAt,
 } from "@/lib/temporal";
 import { normalizeRelations, relatedMediaIds, earliestRelatedDebut } from "@/lib/media-relations";
+import { isUnknownRelation } from "@/lib/relations";
 
 /**
  * GET /api/media/[mediaId]/graph?chapter=N
@@ -231,7 +232,7 @@ export async function GET(
   // relationships are bidirectional in this UI (A→B and B→A are the same line).
   // Specific lore types (Family, Enemy, Mentor, …) are preferred over the
   // generic Ally/Rival/Friend so the label stays meaningful.
-  const GENERIC_REL = new Set(["ally", "rival", "friend"]);
+  const GENERIC_REL = new Set(["ally", "rival", "friend", "unknown", "mysterious", "unrevealed"]);
   const sorted = [...relationships].sort((a, b) =>
     Number(GENERIC_REL.has(a.relationType.toLowerCase())) - Number(GENERIC_REL.has(b.relationType.toLowerCase()))
   );
@@ -251,7 +252,11 @@ export async function GET(
     const key = `${a}|${b}`;
     const existing = pairIndex.get(key);
     if (existing !== undefined) {
-      const types = edges[existing].relationTypes;
+      const edge = edges[existing];
+      // An Unknown phase must never reveal a more specific type active on the
+      // same pair; when a real type is known, the placeholder is dropped.
+      if (isUnknownRelation(r.relationType) && !isUnknownRelation(edge.relationType)) continue;
+      const types = edge.relationTypes;
       if (!types.includes(r.relationType)) types.push(r.relationType);
       continue;
     }

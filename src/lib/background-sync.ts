@@ -1048,7 +1048,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
             addLog(`[Lore Auto-Approve] ${dbChar.name}: terverifikasi dari Fandom (${parsed.relationships?.length ?? 0} relasi) — langsung diterbitkan.`);
           } else {
             const draftParsed: GeminiParsedCharacter = { ...parsed };
-            if (infoboxRelations.length > 0) {
+            if (infoboxRelations.length > 0 && (parsed.relationships?.length ?? 0) === 0) {
               draftParsed.relationships = infoboxRelations.map((r) => ({
                 targetName: r.targetName,
                 relationType: r.relationType,
@@ -1166,10 +1166,12 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
         }
 
         // Save Relationships
+        // AI phases carry reveal chapters (including an "Unknown" phase for
+        // secret relations); the timeless infobox is only a fallback.
         const relationsToSave =
-          infoboxRelations.length > 0
-            ? infoboxRelations.map((r) => ({ ...r, isSensitive: false }))
-            : (parsed.relationships ?? []);
+          (parsed.relationships?.length ?? 0) > 0
+            ? (parsed.relationships ?? [])
+            : infoboxRelations.map((r) => ({ ...r, isSensitive: false }));
         if (relationsToSave.length > 0) {
           const written = await saveRelationships(dbChar.id, relationsToSave, introduced);
           if (written > 0 && infoboxRelations.length > 0) {

@@ -88,8 +88,9 @@ CRITICAL RULES:
    - Each phase description should be 1 to 3 informative, spoiler-aware sentences.
 5. "relationships" — SPECIFIC RELATION TYPES (VERY IMPORTANT):
    - Every relationship MUST use a specific, meaningful, lore-accurate relationship type.
-   - ACCEPTABLE TYPES: "Enemy", "Rival", "Partner", "Love Interest", "Husband / Wife", "Friend", "Father / Son", "Mother / Son", "Brother / Sister", "Master / Disciple", "Subordinate", "Superior", "Sworn Brother", "Contractor", "Guild Member", "Allies".
+   - ACCEPTABLE TYPES: "Enemy", "Rival", "Partner", "Love Interest", "Husband / Wife", "Friend", "Father / Son", "Mother / Son", "Brother / Sister", "Master / Disciple", "Subordinate", "Superior", "Sworn Brother", "Contractor", "Guild Member", "Allies", "Unknown".
    - STRICT PROHIBITION: NEVER use generic labels like "Connected", "Related", "Known", or "Associate".
+   - SPOILER-SAFE REVEALS: when a relationship exists but its true nature, family link, or secret identity is only revealed later, write TWO phases. Use relationType "Unknown" from the first chapter where a link is apparent until the reveal chapter (validUntil = reveal chapter), then the real relationType with validFrom = reveal chapter. NEVER expose the revealed type before that chapter.
    - Extract EVERY relationship the character canonically has with another named character from this wikitext — including minor or brief ones. Under-extraction is worse than a slightly imperfect chapter bound.
    - When an exact chapter is unknown, estimate from story arcs and pacing. An approximate validFrom is acceptable and far better than omitting a real relationship.
    - Capture temporal changes in relationships (e.g. "Stranger" -> "Rival" -> "Ally" -> "Love Interest").
@@ -283,6 +284,7 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
       const r = asRecord(item);
       const targetName = String(r.targetName || r.name || r.character || r.relatedCharacter || "").trim();
       let relationType = String(r.relationType || r.type || r.relation || "Ally").trim();
+      if (/^(?:mysterious|unrevealed)$/i.test(relationType)) relationType = "Unknown";
       if (relationType.toLowerCase() === "connected" || relationType.toLowerCase() === "related") {
         relationType = "Ally";
       }

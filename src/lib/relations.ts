@@ -7,7 +7,7 @@
  * glance without reading every edge label.
  */
 
-export type RelationCategory = "family" | "friend" | "enemy" | "other";
+export type RelationCategory = "family" | "friend" | "enemy" | "unknown" | "other";
 
 export const RELATION_CATEGORIES: {
   id: RelationCategory;
@@ -16,6 +16,7 @@ export const RELATION_CATEGORIES: {
 }[] = [
   { id: "family", label: "Family", color: "#f472b6" },  { id: "friend", label: "Friend / Ally", color: "#34d399" },
   { id: "enemy", label: "Enemy / Rival", color: "#f87171" },
+  { id: "unknown", label: "Unknown", color: "#94a3b8" },
   { id: "other", label: "Other", color: "#818cf8" },
 ];
 
@@ -28,10 +29,15 @@ const ENEMY =
 const FRIEND =
   /\b(friend|friends|friendship|ally|allies|alliance|partner|partners|companion|comrade|teammate|team|colleague|guild|crew|subordinate|superior|master|disciple|mentor|student|pupil|teacher|apprentice|contractor|contract|sidekick|boss|employer|employee|servant|butler|maid|guard|protector|ward|benefactor|sponsor|sworn)\b/i;
 
+export function isUnknownRelation(relationType: string | null | undefined): boolean {
+  return /^(?:unknown|mysterious|unrevealed)$/i.test((relationType || "").trim());
+}
+
 /** Bucket a free-text relation type. Family wins over friend ("Sworn Brother"). */
 export function relationCategory(relationType: string | null | undefined): RelationCategory {
   const t = (relationType || "").trim();
   if (!t) return "other";
+  if (isUnknownRelation(t)) return "unknown";
   if (FAMILY.test(t)) return "family";
   if (ENEMY.test(t)) return "enemy";
   if (FRIEND.test(t)) return "friend";
