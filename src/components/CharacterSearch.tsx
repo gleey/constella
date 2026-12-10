@@ -23,10 +23,20 @@ export default function CharacterSearch({
 
   const factionMap = useMemo(() => new Map(factions.map((f) => [f.id, f])), [factions]);
 
+  // A faction only becomes filterable when at least one membership is public.
+  const visibleFactions = useMemo(
+    () =>
+      factions.filter((f) =>
+        nodes.some((n) => n.factions?.some((m) => m.factionId === f.id && !m.isSensitive)),
+      ),
+    [factions, nodes],
+  );
+
   // Recommended major characters (debut urut chapter; yang debut-nya tidak
   // diketahui ditaruh paling akhir, bukan disamakan dengan chapter hasil estimasi).
   const recommendedNodes = useMemo(() => {
     return [...nodes]
+      .filter((n) => !n.factions?.some((f) => f.isSensitive))
       .sort((a, b) => {
         if (a.debutKnown === false) return 1;
         if (b.debutKnown === false) return -1;
@@ -35,17 +45,18 @@ export default function CharacterSearch({
       .slice(0, 6);
   }, [nodes]);
 
-  // Filtered by search query and optional faction filter
+  // Filtered by search query and optional faction filter (excluding sensitive factions)
   const filtered = useMemo(() => {
     return nodes.filter((n) => {
       if (selectedFactionFilter) {
-        const hasFaction = n.factions?.some((f) => f.factionId === selectedFactionFilter);
+        const hasFaction = n.factions?.some((f) => f.factionId === selectedFactionFilter && !f.isSensitive);
         if (!hasFaction) return false;
       }
       if (query.trim()) {
         const q = query.toLowerCase();
         const matchesName = n.name.toLowerCase().includes(q);
         const matchesFaction = n.factions?.some((f) => {
+          if (f.isSensitive) return false;
           const fac = factionMap.get(f.factionId);
           return fac?.name.toLowerCase().includes(q);
         });
@@ -163,8 +174,8 @@ export default function CharacterSearch({
       {/* Dropdown Suggestions & Results */}
       {isOpen && (
         <div className="absolute top-full right-0 w-[22rem] sm:w-[26rem] md:w-[28rem] max-w-[95vw] mt-2 bg-[#0d1322]/98 backdrop-blur-2xl ring-1 ring-white/15 border-2 border-indigo-500/30 rounded-2xl shadow-2xl shadow-black/80 overflow-hidden z-50 max-h-96 overflow-y-auto animate-fade-in divide-y divide-white/10">
-          {/* Faction Recommendation Filter Chips (if any exist) */}
-          {factions.length > 0 && (
+          {/* Faction Recommendation Filter Chips (public memberships only) */}
+          {visibleFactions.length > 0 && (
             <div className="p-2.5 bg-white/[0.02]">
               <div className="flex items-center justify-between mb-1.5 px-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -192,9 +203,9 @@ export default function CharacterSearch({
                 >
                   Semua ({nodes.length})
                 </button>
-                {factions.map((f) => {
+                {visibleFactions.map((f) => {
                   const count = nodes.filter((n) =>
-                    n.factions?.some((fac) => fac.factionId === f.id)
+                    n.factions?.some((fac) => fac.factionId === f.id && !fac.isSensitive)
                   ).length;
                   const isSelected = selectedFactionFilter === f.id;
                   return (
@@ -236,9 +247,7 @@ export default function CharacterSearch({
                   </span>
                 </div>
                 {recommendedNodes.map((node) => {
-                  const primaryFacId =
-                    node.factions?.find((f) => !f.isSensitive)?.factionId ??
-                    node.factions?.[0]?.factionId;
+                  const primaryFacId = node.factions?.find((f) => !f.isSensitive)?.factionId;
                   const primaryFaction = primaryFacId
                     ? factionMap.get(primaryFacId)
                     : null;
@@ -328,9 +337,7 @@ export default function CharacterSearch({
                   )}
                 </div>
                 {filtered.map((node) => {
-                  const primaryFacId =
-                    node.factions?.find((f) => !f.isSensitive)?.factionId ??
-                    node.factions?.[0]?.factionId;
+                  const primaryFacId = node.factions?.find((f) => !f.isSensitive)?.factionId;
                   const primaryFaction = primaryFacId
                     ? factionMap.get(primaryFacId)
                     : null;

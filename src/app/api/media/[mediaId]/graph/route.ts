@@ -248,7 +248,7 @@ export async function GET(
     source: string;
     target: string;
     relationType: string;
-    relationTypes: string[];
+    relationTypes: { type: string; isSensitive: boolean }[];
     isSensitive: boolean;
   }[] = [];
   for (const r of sorted) {
@@ -262,8 +262,10 @@ export async function GET(
       // An Unknown phase must never reveal a more specific type active on the
       // same pair; when a real type is known, the placeholder is dropped.
       if (isUnknownRelation(r.relationType) && !isUnknownRelation(edge.relationType)) continue;
-      const types = edge.relationTypes;
-      if (!types.includes(r.relationType)) types.push(r.relationType);
+      if (!edge.relationTypes.some((t) => t.type === r.relationType)) {
+        edge.relationTypes.push({ type: r.relationType, isSensitive: r.isSensitive });
+      }
+      edge.isSensitive = edge.isSensitive || r.isSensitive;
       continue;
     }
     pairIndex.set(key, edges.length);
@@ -272,7 +274,7 @@ export async function GET(
       source: r.sourceCharacterId,
       target: r.targetCharacterId,
       relationType: r.relationType,
-      relationTypes: [r.relationType],
+      relationTypes: [{ type: r.relationType, isSensitive: r.isSensitive }],
       isSensitive: r.isSensitive,
     });
   }

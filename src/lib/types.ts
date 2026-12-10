@@ -36,6 +36,12 @@ export interface GraphNode {
   factions: GraphNodeFaction[];
 }
 
+export interface GraphEdgeRelationType {
+  type: string;
+  /** Must not be rendered until the reader reveals it. */
+  isSensitive: boolean;
+}
+
 export interface GraphEdge {
   id: string;
   source: string;
@@ -43,7 +49,8 @@ export interface GraphEdge {
   /** Primary type shown on the line (specific lore type wins over generic). */
   relationType: string;
   /** All active relation types on this pair, incl. asymmetric directions. */
-  relationTypes?: string[];
+  relationTypes?: GraphEdgeRelationType[];
+  /** True when at least one active type on this pair is sensitive. */
   isSensitive: boolean;
 }
 
