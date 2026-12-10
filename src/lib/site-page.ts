@@ -62,7 +62,7 @@ Constella is a chapter-aware character relationship map. Our database holds stru
 Derivative structured data inherits the attribution and share-alike obligations of its source. If you believe attribution is missing or incorrect, tell us and we will correct it.
 
 3. Filing a DMCA / Copyright Takedown Notice
-Send a written notice through our GitHub tracker (https://github.com/gleey/constella/issues) with "[DMCA]" in the title, or by email to copyright@constella.app. Include:
+Send a written notice through our GitHub tracker (https://github.com/gleey/constella/issues) with "[DMCA]" in the title, or by email to constellamap@gmail.com. Include:
 - Identification of the copyrighted work you claim is infringed (title, publisher, and your relationship to it).
 - The exact Constella URL(s) or character entries at issue.
 - A description of the material you want removed or corrected.
@@ -115,7 +115,7 @@ Constella is a general-audience reference tool and does not knowingly collect pe
 Because we hold no reader profiles, there is normally nothing for us to export or delete about you. If you believe we hold personal data about you, contact us and we will investigate and remove it.
 
 9. Changes and Contact
-Material changes to this policy are posted on this page with an updated description. Questions or privacy requests: open an issue at https://github.com/gleey/constella/issues or email privacy@constella.app.`,
+Material changes to this policy are posted on this page with an updated description. Questions or privacy requests: open an issue at https://github.com/gleey/constella/issues or email constellamap@gmail.com.`,
 } as const;
 
 export const DEFAULT_TERMS_CONTENT = {
@@ -152,5 +152,5 @@ We link to and depend on third-party providers (AniList, Fandom, Wikipedia, Kits
 We may suspend or discontinue the service, or restrict access that violates these terms, at any time without notice. These terms may be revised; the version posted on this page applies from the moment it is published.
 
 9. Contact
-Questions about these terms: https://github.com/gleey/constella/issues or legal@constella.app.`,
+Questions about these terms: https://github.com/gleey/constella/issues or constellamap@gmail.com.`,
 } as const;
