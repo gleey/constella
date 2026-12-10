@@ -44,11 +44,10 @@ function fitGraph(cy: Core) {
   cy.zoom(Math.min(1.15, cy.zoom()));
 }
 
-/** Get primary faction ID for a character node. */
+/** Get primary faction ID for a character node. Sensitive memberships stay hidden. */
 function getPrimaryFactionId(node: GraphNode): string {
   const visible = node.factions?.find((f) => !f.isSensitive);
-  const pick = visible ?? node.factions?.[0];
-  return pick?.factionId ?? UNAFFILIATED_ID;
+  return visible?.factionId ?? UNAFFILIATED_ID;
 }
 
 function rerouteEdges(cy: Core): void {
@@ -349,10 +348,11 @@ export default function GraphCanvas({
           id: edge.id,
           source: edge.source,
           target: edge.target,
-          label: edge.relationType,
+          // A sensitive pair must not leak its category through colour or label.
+          label: edge.isSensitive ? "Sensitive relation" : edge.relationType,
           sensitive: edge.isSensitive,
-          category: relationCategory(edge.relationType),
-          color: relationCategoryColor(edge.relationType),
+          category: edge.isSensitive ? "unknown" : relationCategory(edge.relationType),
+          color: edge.isSensitive ? "#94a3b8" : relationCategoryColor(edge.relationType),
           bend: bendForEdge(edge.source, edge.target),
         },
       });

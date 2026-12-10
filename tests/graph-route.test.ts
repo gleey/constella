@@ -97,11 +97,11 @@ async function main() {
   await check("no edge labelled Unknown carries a concrete relationType", async () => {
     const res = await call(media.id, "1");
     const body = (await res.json()) as {
-      edges: { relationType: string; relationTypes: string[] }[];
+      edges: { relationType: string; relationTypes: { type: string }[] }[];
     };
     for (const edge of body.edges) {
       if (!/^unknown$/i.test(edge.relationType)) continue;
-      assert.equal(edge.relationTypes.length, 1, `Unknown edge carries extra types: ${edge.relationTypes.join(", ")}`);
+      assert.equal(edge.relationTypes.length, 1, `Unknown edge carries extra types: ${edge.relationTypes.length}`);
     }
   });
 
@@ -118,6 +118,56 @@ async function main() {
       assert.ok(ids.has(edge.target), `dangling target ${edge.target}`);
     }
   });
+
+  console.log("--- 6: mixed sensitive pairs keep per-type flags ---");
+  const mixed = await prisma.$queryRaw<
+    { mediaId: string; chapter: number; source: string; target: string }[]
+  >`
+    SELECT r1."mediaId" AS "mediaId",
+           GREATEST(r1."validFrom", r2."validFrom") AS chapter,
+           r1."sourceCharacterId" AS source,
+           r1."targetCharacterId" AS target
+    FROM "Relationship" r1
+    JOIN "Relationship" r2
+      ON r2."mediaId" = r1."mediaId"
+     AND r2."isSensitive" = false
+     AND ((r2."sourceCharacterId" = r1."sourceCharacterId" AND r2."targetCharacterId" = r1."targetCharacterId")
+       OR (r2."sourceCharacterId" = r1."targetCharacterId" AND r2."targetCharacterId" = r1."sourceCharacterId"))
+    JOIN "Media" m ON m.id = r1."mediaId"
+    WHERE r1."isSensitive" = true
+      AND r1."validFrom" >= 1 AND r2."validFrom" >= 1
+      AND (r1."validUntil" IS NULL OR r1."validUntil" > GREATEST(r1."validFrom", r2."validFrom"))
+      AND (r2."validUntil" IS NULL OR r2."validUntil" > GREATEST(r1."validFrom", r2."validFrom"))
+      AND GREATEST(r1."validFrom", r2."validFrom") <= m."totalChapters"
+      AND (r1."sourceCharacterId" = LEAST(r1."sourceCharacterId", r1."targetCharacterId"))
+    LIMIT 1
+  `;
+  if (mixed.length === 0) {
+    console.log("  SKIP no mixed sensitive pair in database");
+  } else {
+    const fixture = mixed[0];
+    await check(`mixed pair is flagged sensitive with distinguishable types`, async () => {
+      const res = await call(fixture.mediaId, String(fixture.chapter));
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        edges: {
+          source: string;
+          target: string;
+          isSensitive: boolean;
+          relationTypes: { type: string; isSensitive: boolean }[];
+        }[];
+      };
+      const edge = body.edges.find(
+        (e) =>
+          (e.source === fixture.source && e.target === fixture.target) ||
+          (e.source === fixture.target && e.target === fixture.source),
+      );
+      assert.ok(edge, `mixed pair missing at ch${fixture.chapter}`);
+      assert.equal(edge.isSensitive, true, "mixed pair not flagged sensitive");
+      assert.ok(edge.relationTypes.some((t) => t.isSensitive), "no sensitive type preserved");
+      assert.ok(edge.relationTypes.some((t) => !t.isSensitive), "no visible type preserved");
+    });
+  }
 
   console.log(`\ngraph-route: ${failures} failed`);
   process.exit(failures > 0 ? 1 : 0);

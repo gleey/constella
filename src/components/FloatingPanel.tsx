@@ -27,9 +27,8 @@ export default function FloatingPanel({
   if (!node) return null;
 
   const factionMap = new Map(factions.map((f) => [f.id, f]));
-  const primaryFactionId =
-    node.factions?.find((f) => !f.isSensitive)?.factionId ??
-    node.factions?.[0]?.factionId;
+  // Sensitive memberships never drive the accent colour or the fallback label.
+  const primaryFactionId = node.factions?.find((f) => !f.isSensitive)?.factionId;
   const primaryFaction = primaryFactionId ? factionMap.get(primaryFactionId) : null;
   const factionColor = primaryFaction?.colorHex || "#818cf8";
 
@@ -253,9 +252,15 @@ export default function FloatingPanel({
                   >
                     <span
                       className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: fac.colorHex || "#818cf8" }}
+                      style={{ backgroundColor: nf.isSensitive ? "#475569" : fac.colorHex || "#818cf8" }}
                     />
-                    {fac.name}
+                    <SpoilerToggle
+                      isSensitive={nf.isSensitive}
+                      resetKey={chapter}
+                      placeholder="Sensitive group"
+                    >
+                      {fac.name}
+                    </SpoilerToggle>
                   </span>
                 );
               })}
@@ -284,9 +289,7 @@ export default function FloatingPanel({
             <div className="space-y-2">
               {relationships.map(({ edge, partner }) => {
                 if (!partner) return null;
-                const pFacId =
-                  partner.factions?.find((f) => !f.isSensitive)?.factionId ??
-                  partner.factions?.[0]?.factionId;
+                const pFacId = partner.factions?.find((f) => !f.isSensitive)?.factionId;
                 const pFac = pFacId ? factionMap.get(pFacId) : null;
 
                 return (
@@ -324,18 +327,26 @@ export default function FloatingPanel({
                     </div>
 
                     <div className="shrink-0 text-right space-y-1">
-                      {(edge.relationTypes?.length ? edge.relationTypes : [edge.relationType]).map((type) => (
+                      {(edge.relationTypes?.length
+                        ? edge.relationTypes
+                        : [{ type: edge.relationType, isSensitive: edge.isSensitive }]
+                      ).map((rel) => (
                         <span
-                          key={type}
+                          key={rel.type}
                           className="block px-2 py-0.5 rounded-md text-[11px] font-semibold"
                           style={{
-                            backgroundColor: `${relationCategoryColor(type)}1f`,
-                            color: relationCategoryColor(type),
-                            boxShadow: `inset 0 0 0 1px ${relationCategoryColor(type)}44`,
+                            backgroundColor: `${rel.isSensitive ? "#94a3b8" : relationCategoryColor(rel.type)}1f`,
+                            color: rel.isSensitive ? "#cbd5e1" : relationCategoryColor(rel.type),
+                            boxShadow: `inset 0 0 0 1px ${rel.isSensitive ? "#94a3b8" : relationCategoryColor(rel.type)}44`,
                           }}
                         >
-                          {type}
-                          {edge.isSensitive && type === edge.relationType ? " •" : ""}
+                          <SpoilerToggle
+                            isSensitive={rel.isSensitive}
+                            resetKey={chapter}
+                            placeholder="Sensitive relation"
+                          >
+                            {rel.type}
+                          </SpoilerToggle>
                         </span>
                       ))}
                     </div>
