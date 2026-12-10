@@ -30,20 +30,32 @@ interface MediaRelation {
   mediaId: string | null;
 }
 
-export default function MediaGraphPage({ params }: { params: Promise<{ id: string }> }) {
+type MediaPageProps = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+/** Parse ?chapter=N. Returns 1 when absent or invalid. */
+function parseChapterParam(value: string | string[] | undefined): number {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (!raw || !/^\d+$/.test(raw)) return 1;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n >= 1 ? n : 1;
+}
+
+export default function MediaGraphPage({ params, searchParams }: MediaPageProps) {
   const resolvedParams = use(params);
+  const resolvedSearchParams = use(searchParams);
   const mediaId = resolvedParams.id;
 
   const [media, setMedia] = useState<MediaHeader | null>(null);
   const [notFoundError, setNotFoundError] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  // Honour ?chapter=N as the initial chapter — lets links/tools open a specific
-  // chapter directly. Lazy initializer runs only in the browser.
-  const [chapter, setChapter] = useState<number>(() => {
-    if (typeof window === "undefined") return 1;
-    const q = Number(new URLSearchParams(window.location.search).get("chapter"));
-    return Number.isFinite(q) && q >= 1 ? Math.floor(q) : 1;
-  });
+  // Honour ?chapter=N as the initial chapter — resolved from server-provided
+  // searchParams so the first client render matches the server HTML.
+  const [chapter, setChapter] = useState<number>(() =>
+    parseChapterParam(resolvedSearchParams.chapter),
+  );
   const [data, setData] = useState<GraphResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);

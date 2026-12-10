@@ -293,12 +293,15 @@ export default function FloatingPanel({
                 const pFac = pFacId ? factionMap.get(pFacId) : null;
 
                 return (
-                  <button
+                  <div
                     key={edge.id}
-                    onClick={() => onFocusNode?.(partner.id)}
-                    className="w-full group p-2.5 bg-[#0b0f19]/70 hover:bg-white/5 ring-1 ring-white/5 hover:ring-indigo-500/50 rounded-xl transition-all flex items-center justify-between gap-3 cursor-pointer text-left"
+                    className="w-full group p-2.5 bg-[#0b0f19]/70 hover:bg-white/5 ring-1 ring-white/5 hover:ring-indigo-500/50 rounded-xl transition-all flex items-center justify-between gap-3 text-left"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onFocusNode?.(partner.id)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer rounded-lg focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500/60"
+                    >
                       <div className="relative w-8 h-8 rounded-full overflow-hidden ring-1 ring-white/10 bg-[#161f30] shrink-0">
                         {partner.imageUrl ? (
                           <Image
@@ -324,7 +327,7 @@ export default function FloatingPanel({
                           </p>
                         )}
                       </div>
-                    </div>
+                    </button>
 
                     <div className="shrink-0 text-right space-y-1">
                       {(edge.relationTypes?.length
@@ -350,7 +353,7 @@ export default function FloatingPanel({
                         </span>
                       ))}
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
