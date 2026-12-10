@@ -83,43 +83,25 @@ export default function Footer() {
           {/* Community & Feedback */}
           <div className="space-y-3">
             <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-200">
-              Community & Audit
+              Community &amp; Audit
             </h4>
             <ul className="space-y-2 text-xs">
               <li>
-                <a
-                  href="https://github.com/gleey/constella/issues"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-indigo-300 transition-colors flex items-center gap-1.5"
-                >
-                  <span>Report Spoiler / Data Issue</span>
-                  <svg className="w-3 h-3 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                  </svg>
-                </a>
+                <Link href="/contact" className="hover:text-indigo-300 transition-colors">
+                  Report Spoiler / Data Issue
+                </Link>
+              </li>
+              <li>
+                <Link href="/contact" className="hover:text-indigo-300 transition-colors">
+                  Request a Series
+                </Link>
               </li>
               <li>
                 <a
-                  href="https://github.com/gleey/constella"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-indigo-300 transition-colors flex items-center gap-1.5"
-                >
-                  <span>GitHub Repository</span>
-                  <svg className="w-3 h-3 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                  </svg>
-                </a>
-              </li>
-              <li>
-                <a
-                  href="https://github.com/gleey/constella/issues/new?title=%5BRequest%5D+Series+Addition"
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href="mailto:constellamap@gmail.com"
                   className="hover:text-indigo-300 transition-colors"
                 >
-                  Request a Series
+                  Contact
                 </a>
               </li>
             </ul>

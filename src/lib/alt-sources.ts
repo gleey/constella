@@ -39,7 +39,7 @@ async function cached<T>(key: string, fn: () => Promise<T | null>): Promise<T | 
 }
 
 const REQUEST_HEADERS = {
-  "User-Agent": "SpoilerFreeMap/1.0 (character-data research; +https://github.com/gleey/constella)",
+  "User-Agent": "SpoilerFreeMap/1.0 (character-data research; +constellamap@gmail.com)",
   Accept: "application/json",
 };
 
@@ -48,7 +48,7 @@ const REQUEST_HEADERS = {
  * media type, so it needs its own header set.
  */
 const KITSU_HEADERS = {
-  "User-Agent": "SpoilerFreeMap/1.0 (character-data research; +https://github.com/gleey/constella)",
+  "User-Agent": "SpoilerFreeMap/1.0 (character-data research; +constellamap@gmail.com)",
   Accept: "application/vnd.api+json",
 };
 

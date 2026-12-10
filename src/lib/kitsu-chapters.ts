@@ -21,7 +21,7 @@ import { cacheGet, cacheSet } from "./api-cache";
 
 const KITSU_API = "https://kitsu.io/api/edge";
 const KITSU_HEADERS = {
-  "User-Agent": "SpoilerFreeMap/1.0 (character-data research; +https://github.com/gleey/constella)",
+  "User-Agent": "SpoilerFreeMap/1.0 (character-data research; +constellamap@gmail.com)",
   Accept: "application/vnd.api+json",
 };
 
