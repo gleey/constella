@@ -26,6 +26,7 @@ import {
   type WikiRelation,
 } from "./fandom";
 import { parseCharacterWikitext, type GeminiParsedCharacter, normalizeGeminiOutput, getGeminiModels } from "./gemini";
+import { getAiProviders } from "./ai-config";
 import { resolveCharacterName, resolveNames } from "./name-resolution";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "./alt-sources";
 import { normalizeName, shouldMergeCharacters, canonicalizeName } from "./name-dedupe";
@@ -634,14 +635,14 @@ async function synthesizeLoreFallback(
   totalChapters: number,
   allKnownCharacters: string[]
 ): Promise<GeminiParsedCharacter> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  const groqApiKey = process.env.GROQ_API_KEY;
-
-  // Groq model chain: comma-separated in GROQ_MODEL, tried in order.
-  const groqModels = (process.env.GROQ_MODEL || "openai/gpt-oss-120b,llama-3.3-70b-versatile")
-    .split(",")
-    .map((m) => m.trim())
-    .filter(Boolean);
+  // Provider chain from /admin/settings (DB), env fallback — same source as ingest.
+  const aiProviders = await getAiProviders();
+  const geminiProvider = aiProviders.find((p) => p.key === "gemini" && p.enabled);
+  const groqProvider = aiProviders.find((p) => p.key === "groq" && p.enabled);
+  const apiKey = geminiProvider?.apiKey ?? null;
+  const groqApiKey = groqProvider?.apiKey ?? null;
+  const groqModels = groqProvider?.models ?? [];
+  const groqBaseUrl = groqProvider?.baseUrl || "https://api.groq.com/openai/v1";
 
   const prompt = `You are an expert anime/manga/manhwa lore archivist.
 Provide accurate, lore-grounded structured character data for:
@@ -675,7 +676,7 @@ REQUIREMENTS:
   if (apiKey) {
     const ai = new GoogleGenAI({ apiKey });
     let synthTimeouts = 0;
-    for (const model of getGeminiModels()) {
+    for (const model of geminiProvider?.models ?? getGeminiModels()) {
       try {
         const timeoutMs = 8000;
         const genPromise = ai.models.generateContent({
@@ -713,7 +714,7 @@ REQUIREMENTS:
   if (groqApiKey) {
     for (const groqModel of groqModels) {
       try {
-        const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        const groqRes = await fetch(`${groqBaseUrl.replace(/\/+$/, "")}/chat/completions`, {
           method: "POST",
           headers: {
             "Authorization": `Bearer ${groqApiKey}`,

@@ -6,6 +6,7 @@
  */
 
 import { GoogleGenAI, Type } from "@google/genai";
+import { getAiProviders } from "@/lib/ai-config";
 
 // Model default list prioritizing active high-throughput models in 2026
 export function getGeminiModels(): string[] {
@@ -514,49 +515,68 @@ async function parseWithGoogleGenAI(
 }
 
 /**
- * Pemanggilan OpenRouter dengan rantai model (Order 3).
+ * Generic OpenAI-compatible provider (Groq, OpenRouter, or any custom
+ * baseUrl from /admin/settings). POST {baseUrl}/chat/completions, json_object.
+ * 429 → wait + retry same model (up to 3); other errors → next model.
  */
-async function parseWithOpenRouter(
-  models: string[],
+export async function parseWithOpenAICompatible(
+  baseUrl: string,
   apiKey: string,
+  models: string[],
   characterName: string,
   userPrompt: string,
   totalChapters: number,
+  label: string,
 ): Promise<GeminiParsedCharacter> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  // Compact very long prompts (wikitext sits at the end) to stay in TPM limits.
+  const prompt = userPrompt.length > 6000 ? userPrompt.slice(0, 6000) + "\n...(truncated for context)" : userPrompt;
+  let lastErr: unknown = null;
   for (const model of models) {
-    console.log(`[OpenRouter-Fallback] Memproses ${characterName} menggunakan ${model}...`);
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: SYSTEM_INSTRUCTION },
-          { role: "user", content: userPrompt },
-        ],
-        response_format: { type: "json_object" },
-        temperature: 0.2,
-      }),
-    });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      console.warn(`[OpenRouter-Fallback] Model ${model} gagal (${response.status}): ${errText}. Beralih ke model berikutnya...`);
-      continue;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: SYSTEM_INSTRUCTION },
+              { role: "user", content: prompt },
+            ],
+            response_format: { type: "json_object" },
+            temperature: 0.2,
+          }),
+        });
+      } catch (err) {
+        lastErr = err;
+        break; // network error → next model
+      }
+      if (response.status === 429) {
+        const errJson = await response.json().catch(() => ({}));
+        const waitMatch = (errJson as { error?: { message?: string } })?.error?.message?.match(/in (\d+(?:\.\d+)?s)/);
+        const waitSec = waitMatch ? Math.ceil(parseFloat(waitMatch[1])) + 2 : 15;
+        console.log(`[${label}] Rate-limited pada ${model}. Menunggu ${waitSec} detik (attempt ${attempt}/3)...`);
+        await new Promise((r) => setTimeout(r, waitSec * 1000));
+        continue;
+      }
+      if (!response.ok) {
+        const errText = await response.text().catch(() => "");
+        console.warn(`[${label}] Model ${model} gagal (${response.status}): ${errText}`);
+        lastErr = new Error(`${label} API error (${response.status}) on ${model}: ${errText}`);
+        break; // next model
+      }
+      const data = await response.json();
+      const content = data.choices?.[0]?.message?.content || "{}";
+      let parsed: unknown;
+      try { parsed = JSON.parse(content); } catch { parsed = {}; }
+      const normalized = normalizeGeminiOutput(parsed, totalChapters);
+      console.log(`[${label}] Berhasil: ${characterName} (${normalized.descriptions.length} desc phases, ${normalized.relationships.length} relations)`);
+      return normalized;
     }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || "{}";
-    const parsed = JSON.parse(content);
-    const normalized = normalizeGeminiOutput(parsed, totalChapters);
-    console.log(`[OpenRouter-Fallback] Berhasil: ${characterName} (${normalized.descriptions.length} desc phases, ${normalized.relationships.length} relations)`);
-    return normalized;
   }
-
-  throw new Error(`Semua model OpenRouter gagal untuk ${characterName}.`);
+  throw new Error(`Semua model ${label} gagal untuk ${characterName}. Error terakhir: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
 }
 
 export async function parseCharacterWikitext(
@@ -565,12 +585,10 @@ export async function parseCharacterWikitext(
   chapterNumberingSource: string,
   totalChapters: number,
 ): Promise<GeminiParsedCharacter> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  const groqApiKey = process.env.GROQ_API_KEY;
-  const openrouterApiKey = process.env.OPENROUTER_API_KEY;
+  const providers = (await getAiProviders()).filter((p) => p.enabled && p.apiKey && p.models.length > 0);
 
-  if (!apiKey && !groqApiKey && !openrouterApiKey) {
-    throw new Error("Neither GEMINI_API_KEY nor GROQ_API_KEY nor OPENROUTER_API_KEY is configured");
+  if (providers.length === 0) {
+    throw new Error("Tidak ada AI provider aktif berkunci. Atur di /admin/settings atau env (GEMINI_API_KEY/GROQ_API_KEY/OPENROUTER_API_KEY).");
   }
 
   const userPrompt = `Character: ${characterName}
@@ -581,61 +599,22 @@ Raw wikitext:
 ${wikitext}`;
 
   let lastError: unknown;
-  const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
-
-  // 1. Order 1: Primary Gemini models via GEMINI_API_KEY
-  if (ai) {
-    const models = getGeminiModels();
+  // Provider chain order/models/keys come from /admin/settings (DB), env as
+  // fallback. Add/reorder providers there — no code change needed here.
+  for (const provider of providers) {
+    console.log(`[LLM] Mencoba provider ${provider.label} (${provider.models.join(" -> ")})...`);
     try {
-      return await parseWithGoogleGenAI(ai, models, characterName, userPrompt, totalChapters, "Gemini");
+      if (provider.kind === "gemini") {
+        const ai = new GoogleGenAI({ apiKey: provider.apiKey! });
+        return await parseWithGoogleGenAI(ai, provider.models, characterName, userPrompt, totalChapters, provider.label);
+      }
+      const baseUrl = provider.baseUrl || "https://api.groq.com/openai/v1";
+      return await parseWithOpenAICompatible(baseUrl, provider.apiKey!, provider.models, characterName, userPrompt, totalChapters, provider.label);
     } catch (err: unknown) {
-      console.warn(`[Gemini] Semua model Gemini utama gagal. Beralih ke fallback...`);
+      console.warn(`[LLM] Provider ${provider.label} gagal: ${errMsg(err)}. Beralih ke provider berikutnya...`);
       lastError = err;
     }
   }
 
-  // 2. Order 2: Groq model chain via GROQ_API_KEY
-  if (groqApiKey) {
-    const groqModels = getGroqModels();
-    console.log(`[LLM-Fallback] Mengalihkan ke Groq (${groqModels.join(" -> ")})...`);
-    try {
-      return await parseCharacterWithGroq(wikitext, characterName, chapterNumberingSource, totalChapters);
-    } catch (groqErr: unknown) {
-      console.warn(`[Groq-Fallback] Gagal memproses dengan Groq: ${errMsg(groqErr)}`);
-      lastError = groqErr;
-    }
-  }
-
-  // 3. Order 3: OpenRouter model chain via OPENROUTER_API_KEY
-  if (openrouterApiKey) {
-    const openrouterModels = (process.env.OPENROUTER_MODEL || "openrouter/free")
-      .split(",")
-      .map((m) => m.trim())
-      .filter(Boolean);
-    console.log(`[LLM-Fallback] Mengalihkan ke OpenRouter (${openrouterModels.join(" -> ")})...`);
-    try {
-      return await parseWithOpenRouter(openrouterModels, openrouterApiKey, characterName, userPrompt, totalChapters);
-    } catch (openrouterErr: unknown) {
-      console.warn(`[OpenRouter-Fallback] Gagal memproses dengan OpenRouter: ${errMsg(openrouterErr)}`);
-      lastError = openrouterErr;
-    }
-  }
-
-  // 4. Order 4: Gemini Gemma models via GEMINI_API_KEY (same Gemini API key).
-  // Only valid as order 4 — skip if orders 2/3 were never configured,
-  // otherwise Gemma silently becomes the de-facto first fallback.
-  if (ai && groqApiKey && openrouterApiKey) {
-    const gemmaModels = getGemmaModels();
-    console.log(`[LLM-Fallback] Mengalihkan ke Gemini Gemma (${gemmaModels.join(" -> ")})...`);
-    try {
-      return await parseWithGoogleGenAI(ai, gemmaModels, characterName, userPrompt, totalChapters, "Gemini-Gemma");
-    } catch (gemmaErr: unknown) {
-      console.warn(`[Gemma-Fallback] Gagal memproses dengan Gemini Gemma: ${errMsg(gemmaErr)}`);
-      lastError = gemmaErr;
-    }
-  } else if (ai && (!groqApiKey || !openrouterApiKey)) {
-    console.warn(`[LLM-Fallback] Gemma (order 4) dilewati: GROQ_API_KEY / OPENROUTER_API_KEY belum terkonfigurasi di process ini. Restart server/daemon setelah mengisi .env.`);
-  }
-
-  throw new Error(`Semua provider LLM (1. Gemini, 2. Groq, 3. OpenRouter, 4. Gemini Gemma) gagal. Error terakhir: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
+  throw new Error(`Semua provider LLM (${providers.map((p) => p.label).join(", ")}) gagal. Error terakhir: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
 }

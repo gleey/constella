@@ -1,0 +1,206 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+interface ProviderRow {
+  key: string;
+  label: string;
+  kind: "gemini" | "openai";
+  baseUrl: string | null;
+  models: string[];
+  enabled: boolean;
+  sortOrder: number;
+  apiKeyMasked: string | null;
+  apiKeySource: "db" | "env" | null;
+  /** local-only: typed new key ("" = keep stored) */
+  apiKeyInput?: string;
+  clearKey?: boolean;
+}
+
+function slugify(label: string): string {
+  return label.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+export default function AiSettingsPage() {
+  const [providers, setProviders] = useState<ProviderRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [newLabel, setNewLabel] = useState("");
+  const [newKind, setNewKind] = useState<"gemini" | "openai">("openai");
+  const [newBaseUrl, setNewBaseUrl] = useState("");
+
+  const applyData = (data: { providers?: ProviderRow[] }) =>
+    setProviders((data.providers ?? []).map((p) => ({ ...p, apiKeyInput: "", clearKey: false })));
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/admin/ai-settings");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      applyData(await res.json());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/admin/ai-settings")
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => { if (!cancelled) applyData(data); })
+      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const move = (idx: number, dir: -1 | 1) => {
+    setProviders((prev) => {
+      const next = [...prev];
+      const j = idx + dir;
+      if (j < 0 || j >= next.length) return prev;
+      [next[idx], next[j]] = [next[j], next[idx]];
+      return next;
+    });
+  };
+
+  const patch = (idx: number, upd: Partial<ProviderRow>) =>
+    setProviders((prev) => prev.map((p, i) => (i === idx ? { ...p, ...upd } : p)));
+
+  const addProvider = () => {
+    const key = slugify(newLabel);
+    if (!key) return;
+    if (providers.some((p) => p.key === key)) { setError(`Key "${key}" sudah dipakai`); return; }
+    setError(null);
+    setProviders((prev) => [...prev, {
+      key, label: newLabel.trim(), kind: newKind,
+      baseUrl: newKind === "openai" ? newBaseUrl.trim() || null : null,
+      models: [], enabled: true, sortOrder: prev.length,
+      apiKeyMasked: null, apiKeySource: null, apiKeyInput: "", clearKey: false,
+    }]);
+    setNewLabel(""); setNewBaseUrl("");
+  };
+
+  const save = async () => {
+    setSaving(true); setMsg(null); setError(null);
+    try {
+      const res = await fetch("/api/admin/ai-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          providers: providers.map((p) => ({
+            key: p.key, label: p.label, kind: p.kind, baseUrl: p.baseUrl,
+            models: p.models, enabled: p.enabled,
+            apiKey: p.clearKey ? null : p.apiKeyInput?.trim() ? p.apiKeyInput.trim() : undefined,
+          })),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
+      setMsg(`Tersimpan (${(data as { count?: number }).count ?? providers.length} provider). Berlaku maks. 30 detik.`);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const inputCls = "bg-black/30 ring-1 ring-white/10 rounded-lg px-3 py-2 text-sm text-white w-full focus:outline-none focus:ring-amber-400/60";
+  const labelCls = "text-[11px] uppercase tracking-wider text-slate-400 font-semibold";
+
+  return (
+    <main className="max-w-4xl mx-auto px-4 py-8 text-slate-200">
+      <h1 className="text-2xl font-bold text-white">AI Provider Settings</h1>
+      <p className="text-sm text-slate-400 mt-1">
+        Urutan dicoba atas ke bawah. Tambah provider OpenAI-compatible (cukup base URL + model + key) tanpa ubah kode.
+        Key disimpan terenkripsi di DB; yang sudah terisi env tetap dipakai bila key DB kosong.
+      </p>
+
+      {error && <div className="mt-4 rounded-lg bg-red-500/10 ring-1 ring-red-500/40 text-red-300 px-3 py-2 text-sm">{error}</div>}
+      {msg && <div className="mt-4 rounded-lg bg-emerald-500/10 ring-1 ring-emerald-500/40 text-emerald-300 px-3 py-2 text-sm">{msg}</div>}
+      {loading && <p className="mt-6 text-slate-400">Memuat…</p>}
+
+      <div className="mt-6 space-y-4">
+        {providers.map((p, idx) => (
+          <section key={p.key} className="rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4 space-y-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-mono text-xs bg-white/10 rounded px-2 py-0.5">#{idx + 1}</span>
+              <input className={`${inputCls} !w-44`} value={p.label} onChange={(e) => patch(idx, { label: e.target.value })} aria-label="Label" />
+              <span className="text-xs text-slate-400 font-mono">{p.key}</span>
+              <span className="text-[11px] rounded-full px-2 py-0.5 ring-1 ring-white/15 text-slate-300">{p.kind}</span>
+              <label className="ml-auto flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" checked={p.enabled} onChange={(e) => patch(idx, { enabled: e.target.checked })} />
+                Aktif
+              </label>
+              <button type="button" onClick={() => move(idx, -1)} disabled={idx === 0} className="px-2 py-1 rounded bg-white/5 hover:bg-white/10 disabled:opacity-30 cursor-pointer" aria-label="Naik">↑</button>
+              <button type="button" onClick={() => move(idx, 1)} disabled={idx === providers.length - 1} className="px-2 py-1 rounded bg-white/5 hover:bg-white/10 disabled:opacity-30 cursor-pointer" aria-label="Turun">↓</button>
+              <button type="button" onClick={() => setProviders((prev) => prev.filter((_, i) => i !== idx))} className="px-2 py-1 rounded bg-red-500/15 text-red-300 hover:bg-red-500/25 cursor-pointer">Hapus</button>
+            </div>
+
+            {p.kind === "openai" && (
+              <div>
+                <label className={labelCls}>Base URL</label>
+                <input className={inputCls} value={p.baseUrl ?? ""} onChange={(e) => patch(idx, { baseUrl: e.target.value })} placeholder="https://api.example.com/v1" />
+              </div>
+            )}
+
+            <div>
+              <label className={labelCls}>Models (satu per baris, urutan fallback)</label>
+              <textarea
+                className={`${inputCls} font-mono text-xs h-24`}
+                value={p.models.join("\n")}
+                onChange={(e) => patch(idx, { models: e.target.value.split("\n").map((m) => m.trim()).filter(Boolean) })}
+                placeholder={"model-pertama\nditolak-model-kedua"}
+              />
+            </div>
+
+            <div>
+              <label className={labelCls}>API Key {p.apiKeyMasked ? `— tersimpan ${p.apiKeyMasked} (${p.apiKeySource})` : "— belum terisi"}</label>
+              <input
+                type="password" autoComplete="new-password"
+                className={inputCls}
+                value={p.apiKeyInput ?? ""}
+                onChange={(e) => patch(idx, { apiKeyInput: e.target.value, clearKey: false })}
+                placeholder={p.apiKeyMasked ? "Ketik untuk mengganti; kosong = tetap" : "sk-…"}
+              />
+              {p.apiKeyMasked && (
+                <label className="flex items-center gap-2 text-xs text-slate-400 mt-1.5 cursor-pointer">
+                  <input type="checkbox" checked={!!p.clearKey} onChange={(e) => patch(idx, { clearKey: e.target.checked })} />
+                  Kosongkan key tersimpan (kembali ke env bila ada)
+                </label>
+              )}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      <section className="mt-6 rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4 space-y-3">
+        <h2 className="font-semibold text-white">Tambah Provider</h2>
+        <div className="grid sm:grid-cols-4 gap-2">
+          <input className={inputCls} value={newLabel} onChange={(e) => setNewLabel(e.target.value)} placeholder="Label, mis. DeepSeek" />
+          <select className={inputCls} value={newKind} onChange={(e) => setNewKind(e.target.value as "gemini" | "openai")}>
+            <option value="openai">OpenAI-compatible</option>
+            <option value="gemini">Gemini</option>
+          </select>
+          <input className={inputCls} value={newBaseUrl} onChange={(e) => setNewBaseUrl(e.target.value)} placeholder={newKind === "openai" ? "https://api.deepseek.com/v1" : "—"} disabled={newKind === "gemini"} />
+          <button type="button" onClick={addProvider} disabled={!newLabel.trim()} className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 font-medium cursor-pointer">+ Tambah</button>
+        </div>
+        <p className="text-xs text-slate-500">Key provider baru diisi pada kartu provider setelah ditambah, lalu Simpan.</p>
+      </section>
+
+      <button
+        type="button" onClick={save} disabled={saving || providers.length === 0}
+        className="mt-6 px-5 py-2.5 rounded-full bg-amber-400 text-black font-semibold hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+      >
+        {saving ? "Menyimpan…" : "Simpan Settings"}
+      </button>
+    </main>
+  );
+}

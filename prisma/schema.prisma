@@ -142,6 +142,27 @@ model SyncLog {
   @@index([createdAt])
 }
 
+/// AI provider chain managed from /admin/settings. API keys stored encrypted
+/// (AES-256-GCM, key derived from ADMIN_SECRET) in apiKeyEnc; env vars remain
+/// fallback when a row has no stored key. kind: "gemini" | "openai" (OpenAI-
+/// compatible /chat/completions at baseUrl).
+model AiProviderConfig {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  label     String
+  kind      String
+  baseUrl   String?
+  apiKeyEnc String?
+  apiKeyEnv String?
+  models    String[] @default([])
+  enabled   Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sortOrder])
+}
+
 /// Editable static pages (About, etc.) managed from the admin dashboard.
 model SitePage {
   slug      String   @id
