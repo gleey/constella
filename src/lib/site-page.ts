@@ -42,7 +42,7 @@ Data in Constella is structured across three verified tiers:
 - Tier 3 (Relational Synthesis & AI-Assisted Tagging): Intricate interpersonal dynamics (alliances, betrayals, rivalries, family trees, secret identities) are extracted from wiki story summaries using a resilient multi-provider LLM chain (Gemini, Groq, OpenRouter). Every relationship is assigned explicit validity intervals and held in an administrative review queue before publication.
 
 3. Community Auditing & Open Verification
-Because storytelling evolves across hundreds of chapters and scanlations, our administrative curation is complemented by community oversight. Readers can report discrepancies or misaligned chapter boundaries through our report form at /contact or by email to constellamap@gmail.com.`,
+Because storytelling evolves across hundreds of chapters and scanlations, our administrative curation is complemented by community oversight. Readers can report discrepancies or misaligned chapter boundaries through our report form at /contact.`,
 } as const;
 
 export const DEFAULT_DMCA_CONTENT = {
@@ -62,7 +62,7 @@ Constella is a chapter-aware character relationship map. Our database holds stru
 Derivative structured data inherits the attribution and share-alike obligations of its source. If you believe attribution is missing or incorrect, tell us and we will correct it.
 
 3. Filing a DMCA / Copyright Takedown Notice
-Send a written notice through our report form at /contact or by email to constellamap@gmail.com with "[DMCA]" in the subject. Include:
+Send a written notice through our report form at /contact with "[DMCA]" at the start of your message. Include:
 - Identification of the copyrighted work you claim is infringed (title, publisher, and your relationship to it).
 - The exact Constella URL(s) or character entries at issue.
 - A description of the material you want removed or corrected.
@@ -115,7 +115,7 @@ Constella is a general-audience reference tool and does not knowingly collect pe
 Because we hold no reader profiles, there is normally nothing for us to export or delete about you. If you believe we hold personal data about you, contact us and we will investigate and remove it.
 
 9. Changes and Contact
-Material changes to this policy are posted on this page with an updated description. Questions or privacy requests: use our report form at /contact or email constellamap@gmail.com.`,
+Material changes to this policy are posted on this page with an updated description. Questions or privacy requests: use our report form at /contact.`,
 } as const;
 
 export const DEFAULT_TERMS_CONTENT = {
@@ -152,5 +152,5 @@ We link to and depend on third-party providers (AniList, Fandom, Wikipedia, Kits
 We may suspend or discontinue the service, or restrict access that violates these terms, at any time without notice. These terms may be revised; the version posted on this page applies from the moment it is published.
 
 9. Contact
-Questions about these terms: use our report form at /contact or email constellamap@gmail.com.`,
+Questions about these terms: use our report form at /contact.`,
 } as const;

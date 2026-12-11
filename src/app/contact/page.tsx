@@ -4,10 +4,17 @@ import ContactForm from "@/components/ContactForm";
 export const metadata = {
   title: "Report & Request — Constella",
   description:
-    "Report a spoiler or data issue, request a series, or contact Constella at constellamap@gmail.com.",
+    "Report a spoiler or data issue, request a series, or contact Constella. Messages become tickets reviewed by the admin team.",
 };
 
-export default function ContactPage() {
+export default async function ContactPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { topic } = await searchParams;
+  const initialTopic = typeof topic === "string" ? topic : undefined;
+
   return (
     <div className="min-h-screen bg-[#0A0B0D] aurora text-slate-100">
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14 sm:py-20">
@@ -33,18 +40,12 @@ export default function ContactPage() {
         </h1>
         <p className="mt-2 text-sm text-slate-400 leading-relaxed">
           Use this form to report a spoiler or data issue, request a series, or ask a question.
-          Messages go to{" "}
-          <a
-            href="mailto:constellamap@gmail.com"
-            className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
-          >
-            constellamap@gmail.com
-          </a>
-          .
+          Required fields are marked with *. Every submission becomes a ticket in the admin
+          queue — if you include your email, we can reply to it directly.
         </p>
 
         <div className="mt-8 rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-5 sm:p-7">
-          <ContactForm />
+          <ContactForm initialTopic={initialTopic} />
         </div>
       </div>
     </div>

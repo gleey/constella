@@ -148,7 +148,7 @@ export const config = {
     // Known public top-level segments are excluded so the proxy does not run
     // on public pages; the catch-all only remains for the (build-time unknown)
     // custom ADMIN_PATH segment and unknown paths.
-    "/:adminPath((?!api|_next|media|about|methodology|status|contact|dmca|privacy|terms|sitemap\\.xml|robots\\.txt|favicon\\.ico|.*\\..*).*)",
-    "/:adminPath((?!api|_next|media|about|methodology|status|contact|dmca|privacy|terms|sitemap\\.xml|robots\\.txt|favicon\\.ico|.*\\..*).*)/:path*",
+    "/:adminPath((?!api|_next|media|about|methodology|status|contact|credits|dmca|privacy|terms|sitemap\\.xml|robots\\.txt|favicon\\.ico|.*\\..*).*)",
+    "/:adminPath((?!api|_next|media|about|methodology|status|contact|credits|dmca|privacy|terms|sitemap\\.xml|robots\\.txt|favicon\\.ico|.*\\..*).*)/:path*",
   ],
 };

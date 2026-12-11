@@ -63,6 +63,11 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
+                <Link href="/credits" className="hover:text-indigo-300 transition-colors">
+                  Credits
+                </Link>
+              </li>
+              <li>
                 <Link href="/dmca" className="hover:text-indigo-300 transition-colors">
                   DMCA Policy
                 </Link>
@@ -87,22 +92,19 @@ export default function Footer() {
             </h4>
             <ul className="space-y-2 text-xs">
               <li>
-                <Link href="/contact" className="hover:text-indigo-300 transition-colors">
+                <Link href="/contact?topic=spoiler" className="hover:text-indigo-300 transition-colors">
                   Report Spoiler / Data Issue
                 </Link>
               </li>
               <li>
-                <Link href="/contact" className="hover:text-indigo-300 transition-colors">
+                <Link href="/contact?topic=series" className="hover:text-indigo-300 transition-colors">
                   Request a Series
                 </Link>
               </li>
               <li>
-                <a
-                  href="mailto:constellamap@gmail.com"
-                  className="hover:text-indigo-300 transition-colors"
-                >
+                <Link href="/contact?topic=other" className="hover:text-indigo-300 transition-colors">
                   Contact
-                </a>
+                </Link>
               </li>
             </ul>
           </div>
