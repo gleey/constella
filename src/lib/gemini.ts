@@ -539,6 +539,8 @@ export async function parseWithOpenAICompatible(
         response = await fetch(url, {
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          // ponytail: max_tokens bounds runaway generations (free models can
+          // ramble to 5000+ tokens = 2min+); raise if legit parses truncate.
           body: JSON.stringify({
             model,
             messages: [
@@ -547,7 +549,10 @@ export async function parseWithOpenAICompatible(
             ],
             response_format: { type: "json_object" },
             temperature: 0.2,
+            max_tokens: 4096,
           }),
+          // Free-tier calls legitimately take ~70–130s; 240s kills only true hangs.
+          signal: AbortSignal.timeout(240_000),
         });
       } catch (err) {
         lastErr = err;
