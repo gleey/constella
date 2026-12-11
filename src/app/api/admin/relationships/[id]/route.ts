@@ -22,10 +22,21 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
     }
     const { relationType, validFrom, validUntil, isSensitive } = body;
 
-    const existing = await prisma.relationship.findUnique({ where: { id } });
+    const existing = await prisma.relationship.findUnique({
+      where: { id },
+      include: {
+        sourceCharacter: { select: { introducedAtChapter: true } },
+        targetCharacter: { select: { introducedAtChapter: true } },
+        media: { select: { totalChapters: true } },
+      },
+    });
     if (!existing) {
       return NextResponse.json({ error: "Relationship not found" }, { status: 404 });
     }
+    const earliestStart = Math.max(
+      existing.sourceCharacter.introducedAtChapter,
+      existing.targetCharacter.introducedAtChapter,
+    );
 
     let nextRelationType = existing.relationType;
     if (relationType !== undefined) {
@@ -51,6 +62,15 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
         return NextResponse.json({ error: err.message }, { status: 422 });
       }
       throw err;
+    }
+
+    if (from < earliestStart || from > existing.media.totalChapters || (until !== null && until > existing.media.totalChapters)) {
+      return NextResponse.json(
+        {
+          error: `validFrom must be between ${earliestStart} (later of the two debuts) and ${existing.media.totalChapters}`,
+        },
+        { status: 422 },
+      );
     }
 
     const updated = await prisma.relationship.update({

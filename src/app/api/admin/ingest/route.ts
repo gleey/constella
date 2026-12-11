@@ -21,7 +21,7 @@ import { validateTemporalBounds } from "@/lib/temporal";
 import { shouldMergeCharacters, canonicalizeName } from "@/lib/name-dedupe";
 import { isBrokenImageUrl } from "@/lib/auto-sync";
 import { requireAdmin } from "@/lib/admin-auth";
-import { lastAppearanceAfterDebut } from "@/lib/character-timeline";
+import { clampChapter, lastAppearanceAfterDebut } from "@/lib/character-timeline";
 
 export async function POST(req: NextRequest) {
   const denied = requireAdmin(req);
@@ -235,12 +235,16 @@ export async function POST(req: NextRequest) {
           for (const f of parsed.factions) validateTemporalBounds(f.validFrom, f.validUntil);
 
           // Update introducedAtChapter — nilai dari parse LLM, jadi terverifikasi.
+          const introducedAtChapter = clampChapter(
+            parsed.introducedAtChapter || 1,
+            parsedTotalChapters,
+          );
           await prisma.character.update({
             where: { id: character.id },
             data: {
-              introducedAtChapter: parsed.introducedAtChapter || 1,
+              introducedAtChapter,
               lastAppearanceChapter: lastAppearanceAfterDebut(
-                parsed.introducedAtChapter || 1,
+                introducedAtChapter,
                 character.lastAppearanceChapter,
               ),
               debutKnown: true,

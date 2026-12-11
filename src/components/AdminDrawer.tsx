@@ -1,5 +1,7 @@
 "use client";
 
+/* eslint-disable @next/next/no-img-element -- admin-only external-cover thumbs; next/image has no remote host config for AniList covers */
+
 import { useState, useEffect } from "react";
 
 interface AdminDrawerProps {

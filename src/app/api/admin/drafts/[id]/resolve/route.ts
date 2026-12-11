@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import type { GeminiParsedCharacter } from "@/lib/gemini";
+import { clampChapter } from "@/lib/character-timeline";
 import { requireAdmin } from "@/lib/admin-auth";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -41,6 +42,12 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
   if (draft.reviewedAt) {
     return NextResponse.json({ error: "Draft already reviewed" }, { status: 409 });
   }
+
+  const media = await prisma.media.findUnique({
+    where: { id: draft.mediaId },
+    select: { totalChapters: true },
+  });
+  if (!media) return NextResponse.json({ error: "Media not found" }, { status: 404 });
 
   const body = await req.json().catch(() => ({}));
   const resolutions: Resolution[] = body.resolutions;
@@ -83,14 +90,14 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
             if (!r.newCharacter || !String(r.newCharacter.name || "").trim()) {
               throw { status: 400, message: `newCharacter required for create action on "${r.name}"` };
             }
-            const debut = Number(r.newCharacter.introducedAtChapter);
+            const debut = clampChapter(Number(r.newCharacter.introducedAtChapter), media.totalChapters);
             await tx.character.create({
               data: {
                 mediaId: draft.mediaId,
                 name: String(r.newCharacter.name).trim(),
                 aliases: [r.name],
                 imageUrl: safeImageUrl(r.newCharacter.imageUrl),
-                introducedAtChapter: Number.isInteger(debut) && debut >= 1 ? debut : 1,
+                introducedAtChapter: debut,
                 debutKnown: true,
               },
             });

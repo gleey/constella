@@ -58,13 +58,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const matchingChars = await prisma.character.findMany({
-      where: {
-        mediaId,
-        id: { in: [sourceCharacterId, targetCharacterId] },
-      },
-      select: { id: true },
-    });
+    const [matchingChars, media] = await Promise.all([
+      prisma.character.findMany({
+        where: {
+          mediaId,
+          id: { in: [sourceCharacterId, targetCharacterId] },
+        },
+        select: { id: true, introducedAtChapter: true },
+      }),
+      prisma.media.findUnique({ where: { id: mediaId }, select: { totalChapters: true } }),
+    ]);
+    if (!media) {
+      return NextResponse.json({ error: "Media not found" }, { status: 404 });
+    }
     if (matchingChars.length !== 2) {
       return NextResponse.json(
         { error: "Source and target characters must belong to the specified media" },
@@ -72,6 +78,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const debutById = new Map(matchingChars.map((c) => [c.id, c.introducedAtChapter]));
     const from = parseInt(validFrom, 10);
     const until = validUntil !== null && validUntil !== undefined && validUntil !== "" ? parseInt(validUntil, 10) : null;
 
@@ -82,6 +89,21 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: err.message }, { status: 422 });
       }
       throw err;
+    }
+
+    // A relationship nobody can see (starts after either debut boundary is
+    // unreachable, or past the last chapter) is a data bug, not a spoiler.
+    const earliestStart = Math.max(
+      debutById.get(sourceCharacterId) ?? 1,
+      debutById.get(targetCharacterId) ?? 1,
+    );
+    if (from < earliestStart || from > media.totalChapters || (until !== null && until > media.totalChapters)) {
+      return NextResponse.json(
+        {
+          error: `validFrom must be between ${earliestStart} (later of the two debuts) and ${media.totalChapters}`,
+        },
+        { status: 422 },
+      );
     }
 
     const created = await prisma.relationship.create({

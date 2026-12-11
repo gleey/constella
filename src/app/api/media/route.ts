@@ -207,7 +207,9 @@ export async function GET(req: NextRequest) {
     where,
     select: BASE_SELECT,
     orderBy: { title: "asc" },
-    ...(take !== undefined ? { take } : {}),
+    // Legacy callers (admin drawer) need the whole catalog, but an unbounded
+    // findMany would return every row on any stray request. Cap at 2000.
+    take: Math.min(take ?? 2000, 2000),
     ...(skip !== undefined ? { skip } : {}),
   });
 

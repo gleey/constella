@@ -14,7 +14,7 @@ import { validateTemporalBounds, TemporalValidationError } from "@/lib/temporal"
 import { resolveCharacterName, resolveFactionName } from "@/lib/name-resolution";
 import type { GeminiParsedCharacter } from "@/lib/gemini";
 import { requireAdmin } from "@/lib/admin-auth";
-import { lastAppearanceAfterDebut } from "@/lib/character-timeline";
+import { clampChapter, lastAppearanceAfterDebut } from "@/lib/character-timeline";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -52,6 +52,7 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
   // Find the character this draft belongs to
   const character = await prisma.character.findFirst({
     where: { mediaId: draft.mediaId, name: draft.characterName },
+    include: { media: { select: { totalChapters: true } } },
   });
   if (!character) {
     return NextResponse.json(
@@ -103,12 +104,18 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
       }
 
       // Update character's introducedAtChapter — nilai dari parse LLM, terverifikasi.
+      // Wiki chapter numbers can exceed the catalog's last chapter; clamp so the
+      // debut is reachable from the slider instead of hiding the character forever.
+      const introducedAtChapter = clampChapter(
+        parsed.introducedAtChapter,
+        character.media.totalChapters,
+      );
       await tx.character.update({
         where: { id: character.id },
         data: {
-          introducedAtChapter: parsed.introducedAtChapter,
+          introducedAtChapter,
           lastAppearanceChapter: lastAppearanceAfterDebut(
-            parsed.introducedAtChapter,
+            introducedAtChapter,
             character.lastAppearanceChapter,
           ),
           debutKnown: true,
