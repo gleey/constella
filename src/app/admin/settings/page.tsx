@@ -18,6 +18,18 @@ interface ProviderRow {
   clearKey?: boolean;
 }
 
+interface ExtractionRow {
+  temperature: number;
+  maxTokens: number;
+  promptChars: number;
+  geminiTimeoutSec: number;
+  requestTimeoutSec: number;
+}
+
+const DEFAULT_EXTRACTION: ExtractionRow = {
+  temperature: 0.2, maxTokens: 8192, promptChars: 12000, geminiTimeoutSec: 60, requestTimeoutSec: 240,
+};
+
 function slugify(label: string): string {
   return label.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
@@ -32,8 +44,12 @@ export default function AiSettingsPage() {
   const [newKind, setNewKind] = useState<"gemini" | "openai">("openai");
   const [newBaseUrl, setNewBaseUrl] = useState("");
 
-  const applyData = (data: { providers?: ProviderRow[] }) =>
+  const [extraction, setExtraction] = useState<ExtractionRow>(DEFAULT_EXTRACTION);
+
+  const applyData = (data: { providers?: ProviderRow[]; extraction?: ExtractionRow }) => {
     setProviders((data.providers ?? []).map((p) => ({ ...p, apiKeyInput: "", clearKey: false })));
+    if (data.extraction) setExtraction({ ...DEFAULT_EXTRACTION, ...data.extraction });
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,6 +111,13 @@ export default function AiSettingsPage() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          extraction: {
+            temperature: Number(extraction.temperature),
+            maxTokens: Number(extraction.maxTokens),
+            promptChars: Number(extraction.promptChars),
+            geminiTimeoutSec: Number(extraction.geminiTimeoutSec),
+            requestTimeoutSec: Number(extraction.requestTimeoutSec),
+          },
           providers: providers.map((p) => ({
             key: p.key, label: p.label, kind: p.kind, baseUrl: p.baseUrl,
             models: p.models, enabled: p.enabled,
@@ -195,6 +218,44 @@ export default function AiSettingsPage() {
           <button type="button" onClick={addProvider} disabled={!newLabel.trim()} className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 font-medium cursor-pointer">+ Tambah</button>
         </div>
         <p className="text-xs text-slate-500">Key provider baru diisi pada kartu provider setelah ditambah, lalu Simpan.</p>
+      </section>
+
+      <section className="mt-6 rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4 space-y-3">
+        <h2 className="font-semibold text-white">Extraction Tuning</h2>
+        <p className="text-xs text-slate-500 leading-relaxed">
+          Berlaku untuk semua jalur parsing (Gemini, OpenAI-compatible, sintesis fallback).
+          Temperature rendah = lebih patuh teks sumber. promptChars = budget karakter wikitext yang dikirim ke model;
+          naikkan untuk lore lebih kaya, dengan biaya token + risiko rate-limit TPM di tier gratis.
+          Timeout: panggilan yang lewat batas dianggap gagal dan lanjut ke model/provider berikutnya —
+          batas kecil mempercepat kegagalan, batas besar memberi model lambat ruang menyelesaikan JSON.
+        </p>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div>
+            <label className={labelCls}>Temperature (0–1)</label>
+            <input type="number" min={0} max={1} step={0.05} className={inputCls} value={extraction.temperature}
+              onChange={(e) => setExtraction((v) => ({ ...v, temperature: Number(e.target.value) }))} />
+          </div>
+          <div>
+            <label className={labelCls}>Max tokens output</label>
+            <input type="number" min={256} step={512} className={inputCls} value={extraction.maxTokens}
+              onChange={(e) => setExtraction((v) => ({ ...v, maxTokens: Number(e.target.value) }))} />
+          </div>
+          <div>
+            <label className={labelCls}>Prompt chars</label>
+            <input type="number" min={2000} step={1000} className={inputCls} value={extraction.promptChars}
+              onChange={(e) => setExtraction((v) => ({ ...v, promptChars: Number(e.target.value) }))} />
+          </div>
+          <div>
+            <label className={labelCls}>Timeout Gemini (detik)</label>
+            <input type="number" min={5} step={5} className={inputCls} value={extraction.geminiTimeoutSec}
+              onChange={(e) => setExtraction((v) => ({ ...v, geminiTimeoutSec: Number(e.target.value) }))} />
+          </div>
+          <div>
+            <label className={labelCls}>Timeout request (detik)</label>
+            <input type="number" min={10} step={10} className={inputCls} value={extraction.requestTimeoutSec}
+              onChange={(e) => setExtraction((v) => ({ ...v, requestTimeoutSec: Number(e.target.value) }))} />
+          </div>
+        </div>
       </section>
 
       <button

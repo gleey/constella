@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { encryptApiKey, getAiProvider, getAiProviders, maskKey, saveAiProviders, type AiProviderInput } from "../src/lib/ai-config";
+import { encryptApiKey, getAiProvider, getAiProviders, maskKey, normalizeExtractionSettings, DEFAULT_EXTRACTION_SETTINGS, saveAiProviders, type AiProviderInput } from "../src/lib/ai-config";
 import { prisma } from "../src/lib/prisma";
 
 async function main() {
@@ -9,6 +9,19 @@ async function main() {
   assert.ok(!enc.includes("sk-test"));
   assert.equal(maskKey("sk-test-secret-1234"), "••••1234");
   assert.equal(maskKey(null), null);
+
+  // Extraction settings: defaults, clamping, string coercion.
+  assert.deepEqual(normalizeExtractionSettings(null), DEFAULT_EXTRACTION_SETTINGS);
+  assert.deepEqual(normalizeExtractionSettings({}), DEFAULT_EXTRACTION_SETTINGS);
+  const clamped = normalizeExtractionSettings({
+    temperature: 5, maxTokens: "999999", promptChars: 10, geminiTimeoutSec: 0, requestTimeoutSec: "abc",
+  });
+  assert.equal(clamped.temperature, 1);
+  assert.equal(clamped.maxTokens, 65536);
+  assert.equal(clamped.promptChars, 2000);
+  assert.equal(clamped.geminiTimeoutSec, 5);
+  assert.equal(clamped.requestTimeoutSec, DEFAULT_EXTRACTION_SETTINGS.requestTimeoutSec);
+  assert.equal(normalizeExtractionSettings({ temperature: "0" }).temperature, 0);
 
   // Save a scratch provider and read it back through the resolver, then clean up.
   const key = `test-provider-${Date.now()}`;

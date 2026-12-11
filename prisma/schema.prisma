@@ -163,6 +163,18 @@ model AiProviderConfig {
   @@index([sortOrder])
 }
 
+/// Singleton extraction tuning (id = "default"), editable from /admin/settings.
+/// Env vars EXTRACTION_* are the fallback until a row is saved.
+model AiExtractionSetting {
+  id                 String   @id @default("default")
+  temperature        Float    @default(0.2)
+  maxTokens          Int      @default(8192)
+  promptChars        Int      @default(12000)
+  geminiTimeoutSec   Int      @default(60)
+  requestTimeoutSec  Int      @default(240)
+  updatedAt          DateTime @updatedAt
+}
+
 /// Public support ticket submitted from /contact (report / request / general).
 /// Reviewed from /admin/tickets; not emailed.
 model Ticket {

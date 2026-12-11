@@ -14,7 +14,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { fetchMediaDetail } from "@/lib/anilist";
 import { saveMediaRelations } from "@/lib/media-relations";
-import { fetchCharacterWikitextSmart, fetchFandomCategoryCharacters, isValidWikiTarget } from "@/lib/fandom";
+import { fetchCharacterWikitextSmart, fetchFandomCategoryCharacters, isValidWikiTarget, cleanWikitextForLLM } from "@/lib/fandom";
+import { getExtractionSettings } from "@/lib/ai-config";
 import { parseCharacterWikitext, type GeminiParsedCharacter } from "@/lib/gemini";
 import { resolveNames, resolveCharacterName, resolveFactionName } from "@/lib/name-resolution";
 import { validateTemporalBounds } from "@/lib/temporal";
@@ -200,7 +201,7 @@ export async function POST(req: NextRequest) {
       let parsed: GeminiParsedCharacter;
       try {
         parsed = await parseCharacterWikitext(
-          wikiResult.wikitext,
+          cleanWikitextForLLM(wikiResult.wikitext, (await getExtractionSettings()).promptChars),
           character.name,
           chapterNumberingSource,
           parsedTotalChapters,

@@ -6,14 +6,16 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { getAiProviders, saveAiProviders, maskKey, type AiProviderInput } from "@/lib/ai-config";
+import { getAiProviders, saveAiProviders, maskKey, getExtractionSettings, saveExtractionSettings, normalizeExtractionSettings, type AiProviderInput } from "@/lib/ai-config";
 
 export async function GET(req: NextRequest) {
   const denied = requireAdmin(req);
   if (denied) return denied;
 
   const providers = await getAiProviders();
+  const extraction = await getExtractionSettings();
   return NextResponse.json({
+    extraction,
     providers: providers.map((p) => ({
       key: p.key,
       label: p.label,
@@ -76,10 +78,16 @@ export async function PUT(req: NextRequest) {
     });
   }
 
+  // Optional extraction tuning; values are clamped to safe ranges.
+  const extraction = body.extraction !== undefined
+    ? normalizeExtractionSettings(body.extraction)
+    : null;
+
   try {
     await saveAiProviders(inputs);
+    if (extraction) await saveExtractionSettings(extraction);
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
-  return NextResponse.json({ success: true, count: inputs.length });
+  return NextResponse.json({ success: true, count: inputs.length, extraction });
 }

@@ -6,7 +6,7 @@
  */
 
 import { GoogleGenAI, Type } from "@google/genai";
-import { getAiProviders } from "@/lib/ai-config";
+import { getAiProviders, getExtractionSettings, type ExtractionSettings } from "@/lib/ai-config";
 
 // Model default list prioritizing active high-throughput models in 2026
 export function getGeminiModels(): string[] {
@@ -103,7 +103,8 @@ CRITICAL RULES:
 7. "isSensitive" guidelines:
    - true: Plot twists, deaths, betrayals, secret family relations, secret identities, major endgame power-ups.
    - false: Publicly known facts from their debut, initial rank, starting guild, general status.
-8. OUTPUT FORMAT: Return ONLY valid JSON matching the provided schema.`;
+8. OUTPUT FORMAT: Return ONLY valid JSON matching the provided schema.
+9. GROUNDING: Only extract names, events, and chapter bounds stated or clearly implied in the source text. NEVER invent a relationship, faction, death, or story milestone that is not in the text. If the source is thin, fewer phases are correct — do not pad to reach a phase count.`;
 
 /**
  * Gemini native responseJsonSchema for GeminiParsedCharacter.
@@ -332,104 +333,6 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
   };
 }
 
-export async function parseCharacterWithGroq(
-  wikitext: string,
-  characterName: string,
-  chapterNumberingSource: string,
-  totalChapters: number,
-): Promise<GeminiParsedCharacter> {
-  const groqApiKey = process.env.GROQ_API_KEY;
-  if (!groqApiKey) throw new Error("GROQ_API_KEY not set");
-
-  const groqModels = getGroqModels();
-
-  // Compact wikitext for Groq to stay within TPM rate limits
-  const compactWikitext = wikitext.length > 3500 ? wikitext.slice(0, 3500) + "\n...(truncated for context)" : wikitext;
-
-  const userPrompt = `Character: ${characterName}
-Chapter numbering system: ${chapterNumberingSource}
-Total chapters in series: ${totalChapters}
-
-Raw wikitext:
-${compactWikitext}`;
-
-  let lastModelError: unknown = null;
-
-  const groqSystemPrompt = `${SYSTEM_INSTRUCTION}
-
-REQUIRED JSON STRUCTURE:
-{
-  "introducedAtChapter": 1,
-  "descriptions": [
-    { "text": "description phase", "validFrom": 1, "validUntil": null, "isSensitive": false }
-  ],
-  "statuses": [
-    { "status": "Alive", "validFrom": 1, "validUntil": null, "isSensitive": false }
-  ],
-  "relationships": [
-    { "targetName": "Target Character Name", "relationType": "Friend / Ally / Lover / Enemy / etc.", "validFrom": 1, "validUntil": null, "isSensitive": false }
-  ],
-  "factions": [
-    { "factionName": "Faction or Guild Name", "validFrom": 1, "validUntil": null, "isSensitive": false }
-  ]
-}
-Extract all relationships mentioned in the wikitext, infobox, or history.`;
-
-  for (const groqModel of groqModels) {
-    console.log(`[Groq-Fallback] Memproses ${characterName} menggunakan ${groqModel}...`);
-
-    // Retry up to 3 times if rate limited (429)
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${groqApiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: groqModel,
-          messages: [
-            { role: "system", content: groqSystemPrompt },
-            { role: "user", content: userPrompt },
-          ],
-          response_format: { type: "json_object" },
-          temperature: 0.2,
-        }),
-      });
-
-      if (response.status === 429) {
-        const errJson = await response.json().catch(() => ({}));
-        const waitMatch = errJson?.error?.message?.match(/in (\d+(?:\.\d+)?s)/);
-        const waitSec = waitMatch ? Math.ceil(parseFloat(waitMatch[1])) + 2 : 15;
-        console.log(`[Groq-RateLimit] TPM terlewati. Menunggu ${waitSec} detik sebelum retry (${groqModel} attempt ${attempt}/3)...`);
-        await new Promise((r) => setTimeout(r, waitSec * 1000));
-        continue;
-      }
-
-      if (!response.ok) {
-        const errText = await response.text();
-        console.warn(`[Groq-Fallback] Model ${groqModel} gagal (${response.status}). Beralih ke model berikutnya...`);
-        lastModelError = new Error(`Groq API error (${response.status}) on ${groqModel}: ${errText}`);
-        break; // non-429 error (e.g. model decommissioned) → try next model
-      }
-
-      const data = await response.json();
-      const content = data.choices?.[0]?.message?.content || "{}";
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(content);
-      } catch {
-        parsed = {};
-      }
-      const normalized = normalizeGeminiOutput(parsed, totalChapters);
-      console.log(`[Groq-Fallback] Berhasil: ${characterName} (${normalized.descriptions.length} desc phases, ${normalized.relationships.length} relations)`);
-      return normalized;
-    }
-  }
-
-  throw new Error(`Semua model Groq gagal untuk ${characterName}. Error terakhir: ${lastModelError instanceof Error ? lastModelError.message : String(lastModelError)}`);
-}
-
 /**
  * Pemanggilan Google GenAI SDK (Gemini & Gemma).
  * Digunakan untuk order 1 (Gemini utama) dan order 4 (Gemini Gemma).
@@ -441,6 +344,7 @@ async function parseWithGoogleGenAI(
   userPrompt: string,
   totalChapters: number,
   label: string,
+  settings: ExtractionSettings,
 ): Promise<GeminiParsedCharacter> {
   let lastErr: unknown = null;
   let consecutiveTimeouts = 0;
@@ -451,13 +355,14 @@ async function parseWithGoogleGenAI(
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         console.log(`[${label}] Ekstraksi untuk ${characterName} dengan ${model} (attempt ${attempt})...`);
-        const timeoutMs = 8000;
+        const timeoutMs = settings.geminiTimeoutSec * 1000;
         const genPromise = ai.models.generateContent({
           model,
           contents: userPrompt,
           config: {
             systemInstruction: SYSTEM_INSTRUCTION,
-            temperature: 0.2,
+            temperature: settings.temperature,
+            maxOutputTokens: settings.maxTokens,
             responseMimeType: "application/json",
             responseJsonSchema: GEMINI_CHARACTER_SCHEMA,
           },
@@ -527,10 +432,13 @@ export async function parseWithOpenAICompatible(
   userPrompt: string,
   totalChapters: number,
   label: string,
+  settings: ExtractionSettings,
 ): Promise<GeminiParsedCharacter> {
   const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
   // Compact very long prompts (wikitext sits at the end) to stay in TPM limits.
-  const prompt = userPrompt.length > 6000 ? userPrompt.slice(0, 6000) + "\n...(truncated for context)" : userPrompt;
+  // Budget is admin-configurable (/admin/settings); raise for richer lore at
+  // the cost of TPM headroom and latency on free tiers.
+  const prompt = userPrompt.length > settings.promptChars ? userPrompt.slice(0, settings.promptChars) + "\n...(truncated for context)" : userPrompt;
   let lastErr: unknown = null;
   for (const model of models) {
     for (let attempt = 1; attempt <= 3; attempt++) {
@@ -540,7 +448,8 @@ export async function parseWithOpenAICompatible(
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
           // ponytail: max_tokens bounds runaway generations (free models can
-          // ramble to 5000+ tokens = 2min+); raise if legit parses truncate.
+          // ramble to 5000+ tokens = 2min+); admin-configurable in
+          // /admin/settings. Reasoning models spend part of the cap thinking.
           body: JSON.stringify({
             model,
             messages: [
@@ -548,11 +457,11 @@ export async function parseWithOpenAICompatible(
               { role: "user", content: prompt },
             ],
             response_format: { type: "json_object" },
-            temperature: 0.2,
-            max_tokens: 4096,
+            temperature: settings.temperature,
+            max_tokens: settings.maxTokens,
           }),
-          // Free-tier calls legitimately take ~70–130s; 240s kills only true hangs.
-          signal: AbortSignal.timeout(240_000),
+          // Free-tier calls legitimately take ~70–130s; the cap kills only true hangs.
+          signal: AbortSignal.timeout(settings.requestTimeoutSec * 1000),
         });
       } catch (err) {
         lastErr = err;
@@ -603,6 +512,8 @@ Total chapters in series: ${totalChapters}
 Raw wikitext:
 ${wikitext}`;
 
+  const settings = await getExtractionSettings();
+
   let lastError: unknown;
   // Provider chain order/models/keys come from /admin/settings (DB), env as
   // fallback. Add/reorder providers there — no code change needed here.
@@ -611,10 +522,10 @@ ${wikitext}`;
     try {
       if (provider.kind === "gemini") {
         const ai = new GoogleGenAI({ apiKey: provider.apiKey! });
-        return await parseWithGoogleGenAI(ai, provider.models, characterName, userPrompt, totalChapters, provider.label);
+        return await parseWithGoogleGenAI(ai, provider.models, characterName, userPrompt, totalChapters, provider.label, settings);
       }
       const baseUrl = provider.baseUrl || "https://api.groq.com/openai/v1";
-      return await parseWithOpenAICompatible(baseUrl, provider.apiKey!, provider.models, characterName, userPrompt, totalChapters, provider.label);
+      return await parseWithOpenAICompatible(baseUrl, provider.apiKey!, provider.models, characterName, userPrompt, totalChapters, provider.label, settings);
     } catch (err: unknown) {
       console.warn(`[LLM] Provider ${provider.label} gagal: ${errMsg(err)}. Beralih ke provider berikutnya...`);
       lastError = err;

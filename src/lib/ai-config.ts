@@ -127,6 +127,7 @@ const CACHE_MS = 30_000;
 
 export function invalidateAiConfigCache(): void {
   cache = null;
+  extractionCache = null;
 }
 
 export async function getAiProviders(): Promise<AiProvider[]> {
@@ -214,4 +215,90 @@ export async function saveAiProviders(inputs: AiProviderInput[]): Promise<void> 
     }
   });
   invalidateAiConfigCache();
+}
+
+// ---------------------------------------------------------------------------
+// Extraction tuning (singleton row, editable from /admin/settings)
+// ---------------------------------------------------------------------------
+export interface ExtractionSettings {
+  /** Sampling temperature for every parse path. Lower = more faithful to source. */
+  temperature: number;
+  /** Output token cap (max_tokens / maxOutputTokens). Reasoning models burn
+   *  part of this on thinking tokens — too low truncates the JSON. */
+  maxTokens: number;
+  /** Wikitext budget in characters sent to the model (after cleaning). */
+  promptChars: number;
+  /** Per-attempt deadline for Gemini calls. Was a hardcoded 8s, which killed
+   *  most legitimate generations and forced slow fallbacks. */
+  geminiTimeoutSec: number;
+  /** Per-attempt deadline for OpenAI-compatible calls. */
+  requestTimeoutSec: number;
+}
+
+export const DEFAULT_EXTRACTION_SETTINGS: ExtractionSettings = {
+  temperature: 0.2,
+  maxTokens: 8192,
+  promptChars: 12000,
+  geminiTimeoutSec: 60,
+  requestTimeoutSec: 240,
+};
+
+function clampSetting(v: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof v === "string" ? Number(v.trim()) : v;
+  if (typeof n !== "number" || !Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+/** Pure clamp/default helper — exported for tests and the settings API. */
+export function normalizeExtractionSettings(raw: unknown): ExtractionSettings {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const d = DEFAULT_EXTRACTION_SETTINGS;
+  return {
+    temperature: clampSetting(o.temperature, 0, 1, d.temperature),
+    maxTokens: Math.round(clampSetting(o.maxTokens, 256, 65536, d.maxTokens)),
+    promptChars: Math.round(clampSetting(o.promptChars, 2000, 100000, d.promptChars)),
+    geminiTimeoutSec: Math.round(clampSetting(o.geminiTimeoutSec, 5, 600, d.geminiTimeoutSec)),
+    requestTimeoutSec: Math.round(clampSetting(o.requestTimeoutSec, 10, 900, d.requestTimeoutSec)),
+  };
+}
+
+function envSetting(name: string): string | undefined {
+  const v = process.env[name]?.trim();
+  return v ? v : undefined;
+}
+
+function extractionSettingsFromEnv(): ExtractionSettings {
+  return normalizeExtractionSettings({
+    temperature: envSetting("EXTRACTION_TEMPERATURE"),
+    maxTokens: envSetting("EXTRACTION_MAX_TOKENS"),
+    promptChars: envSetting("EXTRACTION_PROMPT_CHARS"),
+    geminiTimeoutSec: envSetting("EXTRACTION_GEMINI_TIMEOUT_SEC"),
+    requestTimeoutSec: envSetting("EXTRACTION_REQUEST_TIMEOUT_SEC"),
+  });
+}
+
+let extractionCache: { at: number; value: ExtractionSettings } | null = null;
+
+export async function getExtractionSettings(): Promise<ExtractionSettings> {
+  if (extractionCache && Date.now() - extractionCache.at < CACHE_MS) return extractionCache.value;
+  let value = extractionSettingsFromEnv();
+  // Optional chaining guards against a stale Prisma client (see getAiProviders).
+  const row = await prisma.aiExtractionSetting?.findFirst().catch(() => null);
+  if (row) value = normalizeExtractionSettings(row);
+  extractionCache = { at: Date.now(), value };
+  return value;
+}
+
+export async function saveExtractionSettings(input: ExtractionSettings): Promise<ExtractionSettings> {
+  if (!prisma.aiExtractionSetting) {
+    throw new Error("Model AiExtractionSetting tidak ada di Prisma client — jalankan: npx prisma generate, lalu restart dev server.");
+  }
+  const value = normalizeExtractionSettings(input);
+  await prisma.aiExtractionSetting.upsert({
+    where: { id: "default" },
+    create: { id: "default", ...value },
+    update: value,
+  });
+  extractionCache = null;
+  return value;
 }

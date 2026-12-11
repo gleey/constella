@@ -26,7 +26,7 @@ import {
   type WikiRelation,
 } from "./fandom";
 import { parseCharacterWikitext, type GeminiParsedCharacter, normalizeGeminiOutput, getGeminiModels } from "./gemini";
-import { getAiProviders } from "./ai-config";
+import { getAiProviders, getExtractionSettings } from "./ai-config";
 import { resolveCharacterName, resolveNames } from "./name-resolution";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "./alt-sources";
 import { normalizeName, shouldMergeCharacters, canonicalizeName } from "./name-dedupe";
@@ -636,6 +636,7 @@ async function synthesizeLoreFallback(
   allKnownCharacters: string[]
 ): Promise<GeminiParsedCharacter> {
   // Provider chain from /admin/settings (DB), env fallback — same source as ingest.
+  const settings = await getExtractionSettings();
   const aiProviders = await getAiProviders();
   const geminiProvider = aiProviders.find((p) => p.key === "gemini" && p.enabled);
   const groqProvider = aiProviders.find((p) => p.key === "groq" && p.enabled);
@@ -678,11 +679,11 @@ REQUIREMENTS:
     let synthTimeouts = 0;
     for (const model of geminiProvider?.models ?? getGeminiModels()) {
       try {
-        const timeoutMs = 8000;
+        const timeoutMs = settings.geminiTimeoutSec * 1000;
         const genPromise = ai.models.generateContent({
           model,
           contents: prompt,
-          config: { temperature: 0.2 },
+          config: { temperature: settings.temperature, maxOutputTokens: settings.maxTokens },
         });
         const res = await Promise.race([
           genPromise,
@@ -727,8 +728,11 @@ REQUIREMENTS:
               { role: "user", content: prompt },
             ],
             response_format: { type: "json_object" },
-            temperature: 0.2,
+            temperature: settings.temperature,
+            max_tokens: settings.maxTokens,
           }),
+          // Previously unbounded: a hung Groq call stalled the whole sync run.
+          signal: AbortSignal.timeout(settings.requestTimeoutSec * 1000),
         });
 
         if (groqRes.ok) {
@@ -969,7 +973,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
           try {
             wikiRes = await fetchCharacterWikitextSmart(wikiSubdomain, dbChar.name, dbChar.aliases);
             if (wikiRes && wikiRes.wikitext.length > 400) {
-              const cleaned = cleanWikitextForLLM(wikiRes.wikitext, 8000);
+              const cleaned = cleanWikitextForLLM(wikiRes.wikitext, (await getExtractionSettings()).promptChars);
               parsed = await parseCharacterWikitext(cleaned, dbChar.name, media.chapterNumberingSource, media.totalChapters);
               parsedFromWiki = parsed !== null;
             }
@@ -999,7 +1003,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
             );
             if (alt && alt.text.length >= 200) {
               addLog(`[Lore Sync] ${dbChar.name}: memakai sumber alternatif (${alt.attribution}).`);
-              const cleaned = cleanWikitextForLLM(alt.text, 8000);
+              const cleaned = cleanWikitextForLLM(alt.text, (await getExtractionSettings()).promptChars);
               parsed = await parseCharacterWikitext(
                 cleaned,
                 dbChar.name,
