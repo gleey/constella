@@ -3,7 +3,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { formatNumberingSource } from "@/lib/chapter-numbering";
 
 interface MediaItem {
   id: string;
@@ -1156,11 +1155,20 @@ export default function HomePage() {
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5 sm:gap-6">
               {mediaList.map((m) => {
                 const meta = MEDIA_META[m.title];
+                const ratingChip =
+                  m.contentRating === "SUGGESTIVE_18"
+                    ? { label: "Suggestive", cls: "bg-[#33270F] text-[#E8B23A]" }
+                    : m.contentRating === "MATURE_18"
+                      ? { label: "Mature", cls: "bg-[#361416] text-[#F2555A]" }
+                      : { label: "Safe", cls: "bg-[#13301F] text-[#4CC38A]" };
+                const genresText = (m.genres?.length ? m.genres : meta?.genres ?? [])
+                  .slice(0, 3)
+                  .join(" · ");
                 return (
                   <Link
                     key={m.id}
                     href={`/media/${m.id}`}
-                    className="group rounded-2xl overflow-hidden bg-[#121417] ring-1 ring-[#262B31] hover:bg-[#171A1E] hover:ring-[#343B43] hover:-translate-y-1 transition-all duration-300 flex flex-col cursor-pointer"
+                    className="group rounded-[14px] overflow-hidden bg-[#121417] ring-1 ring-[#262B31] hover:bg-[#171A1E] hover:ring-[#343B43] hover:-translate-y-1 transition-all duration-300 flex flex-col cursor-pointer"
                   >
                     {/* Cover image */}
                     <div className="relative w-full aspect-[2/3] bg-[#171A1E] overflow-hidden">
@@ -1177,45 +1185,30 @@ export default function HomePage() {
                           No Cover
                         </div>
                       )}
-                      {/* Bottom scrim */}
-                      <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0A0B0D]/80 to-transparent" />
-
-                      {m.contentRating === "SUGGESTIVE_18" && (
-                        <div className="absolute top-2.5 left-2.5">
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wide bg-rose-950/90 text-rose-300 ring-1 ring-rose-500/40 backdrop-blur-md">
-                            18+
-                          </span>
-                        </div>
-                      )}
-                      {meta?.rating && (
-                        <div className="absolute top-2.5 right-2.5">
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#0A0B0D]/85 text-[#fcd34d] ring-1 ring-white/10 backdrop-blur-md flex items-center gap-1">
-                            <StarIcon className="w-2.5 h-2.5" />
-                            {meta.rating}
-                          </span>
-                        </div>
-                      )}
+                      <span
+                        className={`absolute top-2 left-2 rounded-full px-2 py-[3px] text-[11px] font-semibold uppercase tracking-[0.6px] ${ratingChip.cls}`}
+                      >
+                        {ratingChip.label}
+                      </span>
+                      <span className="absolute top-2 right-2 rounded bg-[rgba(10,11,13,.72)] border border-[#343B43] backdrop-blur-md px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.6px] text-[#F2F4F6]">
+                        {m.type}
+                      </span>
                     </div>
 
-                    {/* Info */}
-                    <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
-                      <div>
-                        <h3 className="text-sm font-bold text-white group-hover:text-[#F2F4F6] transition-colors line-clamp-2" title={m.title}>
-                          {m.title}
-                        </h3>
-                        <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
-                          <span className="tabular-nums">{m.totalChapters} Ch.</span>
-                          <span aria-hidden>·</span>
-                          <span className="font-mono text-[10px] text-slate-500">
-                            {formatNumberingSource(m.chapterNumberingSource)}
-                          </span>
+                    {/* Info — follows preview .media-card body */}
+                    <div className="p-3 flex-1 grid content-start gap-1.5">
+                      <h3 className="text-[15.5px] font-semibold leading-[1.35] tracking-[-0.1px] text-[#F2F4F6] line-clamp-2" title={m.title}>
+                        {m.title}
+                      </h3>
+                      <div className="flex items-center justify-between gap-2 text-xs text-[#8B949E]">
+                        <span className="font-mono tabular-nums">Ch. {m.totalChapters}</span>
+                        <span>{m.countryOfOrigin || "—"}</span>
+                      </div>
+                      {genresText && (
+                        <div className="text-[11.5px] text-[#626B75] whitespace-nowrap overflow-hidden text-ellipsis">
+                          {genresText}
                         </div>
-                      </div>
-
-                      <div className="pt-2.5 border-t border-[#262B31] flex items-center justify-between text-xs font-semibold text-[#E8B23A]">
-                        <span>View Story Map</span>
-                        <ArrowIcon className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                      </div>
+                      )}
                     </div>
                   </Link>
                 );

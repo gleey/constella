@@ -1048,21 +1048,40 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
           if (verified) {
             addLog(`[Lore Auto-Approve] ${dbChar.name}: terverifikasi dari Fandom (${parsed.relationships?.length ?? 0} relasi) — langsung diterbitkan.`);
           } else {
-            const draftParsed: GeminiParsedCharacter = { ...parsed };
-            if (infoboxRelations.length > 0 && (parsed.relationships?.length ?? 0) === 0) {
-              draftParsed.relationships = infoboxRelations.map((r) => ({
-                targetName: r.targetName,
-                relationType: r.relationType,
-                validFrom: introduced,
-                validUntil: null,
-                isSensitive: r.isSensitive,
-              }));
+            // Relationships auto-approve: written straight to the live graph
+            // (saveRelationships dedupes per pair+type), never parked in a
+            // draft. Wrong lines get fixed/deleted manually after the fact.
+            // Only the remaining lore (descriptions/statuses/factions) goes
+            // to the admin review queue.
+            const relationsToWrite =
+              (parsed.relationships?.length ?? 0) > 0
+                ? parsed.relationships
+                : infoboxRelations.map((r) => ({
+                    targetName: r.targetName,
+                    relationType: r.relationType,
+                    validFrom: introduced,
+                    validUntil: null as number | null,
+                    isSensitive: r.isSensitive,
+                  }));
+            const relWritten =
+              relationsToWrite.length > 0
+                ? await saveRelationships(dbChar.id, relationsToWrite, introduced)
+                : 0;
+
+            const draftParsed: GeminiParsedCharacter = { ...parsed, relationships: [] };
+            const hasOtherLore =
+              (draftParsed.descriptions?.length ?? 0) > 0 ||
+              (draftParsed.statuses?.length ?? 0) > 0 ||
+              (draftParsed.factions?.length ?? 0) > 0;
+            if (hasOtherLore) {
+              await upsertLoreDraft(dbChar, draftParsed, wikiRes?.wikitext ?? null);
             }
-            await upsertLoreDraft(dbChar, draftParsed, wikiRes?.wikitext ?? null);
             addLog(
-              `Lore ${dbChar.name} masuk antrian review (${draftParsed.relationships.length} relasi${
-                unresolvedNames.length > 0 ? `, ${unresolvedNames.length} nama belum cocok` : ""
-              }).`,
+              `${dbChar.name}: ${relWritten} relasi auto-approve (langsung live)${
+                hasOtherLore
+                  ? `, sisa lore masuk antrian review (${unresolvedNames.length} nama belum cocok)`
+                  : ", tanpa draft"
+              }.`,
             );
             await new Promise((r) => setTimeout(r, 2000));
             continue;

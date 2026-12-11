@@ -210,6 +210,41 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
+      // Relationships auto-approve: ditulis langsung ke graph (dedupe per
+      // pair+type), tidak pernah masuk draft. Baris salah diperbaiki manual
+      // setelahnya. Draft di bawah hanya menyimpan lore non-relasi.
+      for (const r of parsed.relationships) {
+        const targetId = resolveCharacterName(r.targetName, characters);
+        if (!targetId || targetId === character.id || !r.relationType) continue;
+        try {
+          validateTemporalBounds(r.validFrom, r.validUntil);
+        } catch {
+          continue;
+        }
+        await prisma.relationship.deleteMany({
+          where: {
+            mediaId: media.id,
+            relationType: r.relationType,
+            OR: [
+              { sourceCharacterId: character.id, targetCharacterId: targetId },
+              { sourceCharacterId: targetId, targetCharacterId: character.id },
+            ],
+          },
+        });
+        await prisma.relationship.create({
+          data: {
+            mediaId: media.id,
+            sourceCharacterId: character.id,
+            targetCharacterId: targetId,
+            relationType: r.relationType,
+            validFrom: r.validFrom,
+            validUntil: r.validUntil,
+            isSensitive: r.isSensitive,
+          },
+        });
+      }
+      parsed.relationships = [];
+
       // Name Resolution
       const { unresolvedNames } = resolveNames(parsed, characters, factions);
       const status = unresolvedNames.length > 0 ? "UNRESOLVED" : "PENDING";
