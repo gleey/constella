@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import AdminBackButton from "@/components/AdminBackButton";
 
 interface ProviderRow {
   key: string;
@@ -117,6 +118,7 @@ export default function AiSettingsPage() {
 
   return (
     <main className="max-w-4xl mx-auto px-4 py-8 text-slate-200">
+      <AdminBackButton className="mb-4" />
       <h1 className="text-2xl font-bold text-white">AI Provider Settings</h1>
       <p className="text-sm text-slate-400 mt-1">
         Urutan dicoba atas ke bawah. Tambah provider OpenAI-compatible (cukup base URL + model + key) tanpa ubah kode.

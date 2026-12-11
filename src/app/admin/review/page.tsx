@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import AdminBackButton from "@/components/AdminBackButton";
 
 interface Draft {
   id: string;
@@ -277,13 +278,8 @@ export default function ReviewPage() {
     <div className="max-w-7xl mx-auto p-6 text-slate-200">
       <div className="flex items-start justify-between gap-4 flex-wrap mb-6">
         <div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
-            <a
-              href={typeof window !== "undefined" ? `/${window.location.pathname.split("/").filter(Boolean)[0] || "admin"}` : "/admin"}
-              className="hover:text-white transition-colors"
-            >
-              ← Admin Dashboard
-            </a>
+          <div className="mb-2">
+            <AdminBackButton />
           </div>
           <h1 className="text-2xl font-bold text-white">Review Drafts</h1>
           <p className="text-xs text-slate-400 mt-1">

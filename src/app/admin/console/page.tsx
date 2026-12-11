@@ -158,7 +158,7 @@ export default function AdminConsolePage() {
                 href={adminBasePath()}
                 className="px-4 py-2 rounded-full bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-medium ring-1 ring-white/10 transition-colors"
               >
-                Kembali ke Dashboard
+                Back to Dashboard
               </Link>
             </div>
           </div>

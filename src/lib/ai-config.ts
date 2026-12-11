@@ -133,8 +133,13 @@ export async function getAiProviders(): Promise<AiProvider[]> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.providers;
 
   let providers: AiProvider[] = defaultProvidersFromEnv();
-  const rows = await prisma.aiProviderConfig.findMany({ orderBy: [{ sortOrder: "asc" }, { key: "asc" }] }).catch(() => []);
-  if (rows.length > 0) {
+  // Optional chaining: a stale generated Prisma client (dev server started
+  // before `prisma generate` picked up AiProviderConfig) has no such model —
+  // fall back to env defaults instead of crashing.
+  const rows = await prisma.aiProviderConfig
+    ?.findMany({ orderBy: [{ sortOrder: "asc" }, { key: "asc" }] })
+    .catch(() => []);
+  if (rows && rows.length > 0) {
     const envDefaults = new Map(defaultProvidersFromEnv().map((p) => [p.key, p]));
     providers = rows.map((r) => {
       const dbKey = r.apiKeyEnc ? decryptApiKey(r.apiKeyEnc) : null;
@@ -177,6 +182,9 @@ export interface AiProviderInput {
 }
 
 export async function saveAiProviders(inputs: AiProviderInput[]): Promise<void> {
+  if (!prisma.aiProviderConfig) {
+    throw new Error("Model AiProviderConfig tidak ada di Prisma client — jalankan: npx prisma generate, lalu restart dev server.");
+  }
   const existing = new Map(
     (await prisma.aiProviderConfig.findMany()).map((r) => [r.key, r.apiKeyEnc]),
   );

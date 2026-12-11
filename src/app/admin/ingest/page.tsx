@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import AdminBackButton from "@/components/AdminBackButton";
 
 function adminBasePath(): string {
   if (typeof window === "undefined") return "/admin";
@@ -91,6 +92,7 @@ export default function IngestPage() {
 
   return (
     <div className="max-w-4xl mx-auto p-6">
+      <AdminBackButton className="mb-4" />
       <h1 className="text-2xl font-bold mb-6">Ingest Media</h1>
 
       {/* Search */}
