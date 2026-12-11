@@ -109,7 +109,7 @@ export default function ChapterSlider({
           onBlur={finishDrag}
           className="chapter-range flex-1 cursor-pointer"
           style={{
-            background: `linear-gradient(to right, #6366f1 0%, #818cf8 ${pct}%, #1b2436 ${pct}%, #1b2436 100%)`,
+            background: `linear-gradient(to right, #E8B23A 0%, #F3C55F ${pct}%, #262B31 ${pct}%, #262B31 100%)`,
           }}
           aria-label="Chapter"
         />
