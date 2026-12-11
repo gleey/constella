@@ -602,7 +602,7 @@ export default function HomePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0f19] aurora text-slate-100 flex flex-col selection:bg-indigo-500/30 selection:text-white">
+    <div className="min-h-screen bg-[#0A0B0D] aurora text-slate-100 flex flex-col selection:bg-indigo-500/30 selection:text-white">
       {/* ── 1. Featured showcase rail ── */}
       <section className="relative w-full border-b border-white/5 overflow-hidden bg-[#0d1322]">
         {/* Background image with blur + tint */}
@@ -614,7 +614,7 @@ export default function HomePage() {
             priority
             className="object-cover object-center blur-md opacity-45 scale-105"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-[#0b0f19]/80 via-[#0b0f19]/70 to-[#0b0f19]" />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#0A0B0D]/80 via-[#0A0B0D]/70 to-[#0A0B0D]" />
         </div>
 
         {/* Carousel content */}
@@ -711,11 +711,11 @@ export default function HomePage() {
                       )}
 
                       {/* Bottom gradient scrim */}
-                      <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#0b0f19] via-[#0b0f19]/60 to-transparent" />
+                      <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#0A0B0D] via-[#0A0B0D]/60 to-transparent" />
 
                       {/* Top badges */}
                       <div className="absolute top-3 left-3 flex items-center gap-1.5 z-10">
-                        <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wide bg-[#0b0f19]/85 text-[#7dd3fc] ring-1 ring-white/10 backdrop-blur-md">
+                        <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wide bg-[#0A0B0D]/85 text-[#7dd3fc] ring-1 ring-white/10 backdrop-blur-md">
                           {item.type}
                         </span>
                         {meta?.badge && (
@@ -727,7 +727,7 @@ export default function HomePage() {
 
                       {meta?.rating && (
                         <div className="absolute top-3 right-3 z-10">
-                          <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#0b0f19]/85 text-[#fcd34d] ring-1 ring-white/10 backdrop-blur-md flex items-center gap-1">
+                          <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#0A0B0D]/85 text-[#fcd34d] ring-1 ring-white/10 backdrop-blur-md flex items-center gap-1">
                             <StarIcon className="w-3 h-3" />
                             {meta.rating}
                           </span>
@@ -1125,7 +1125,7 @@ export default function HomePage() {
 
         {/* Catalog grid */}
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5">
             {Array.from({ length: 8 }).map((_, i) => (
               <div
                 key={i}
@@ -1153,17 +1153,17 @@ export default function HomePage() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5 sm:gap-6">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5 sm:gap-6">
               {mediaList.map((m) => {
                 const meta = MEDIA_META[m.title];
                 return (
                   <Link
                     key={m.id}
                     href={`/media/${m.id}`}
-                    className="group rounded-2xl overflow-hidden bg-[#111827] ring-1 ring-white/5 hover:ring-indigo-500/60 hover:-translate-y-1 transition-all duration-300 shadow-lg shadow-black/40 hover:shadow-2xl hover:shadow-black/60 flex flex-col cursor-pointer"
+                    className="group rounded-2xl overflow-hidden bg-[#121417] ring-1 ring-[#262B31] hover:bg-[#171A1E] hover:ring-[#343B43] hover:-translate-y-1 transition-all duration-300 flex flex-col cursor-pointer"
                   >
                     {/* Cover image */}
-                    <div className="relative w-full aspect-[3/4] bg-[#161f30] overflow-hidden">
+                    <div className="relative w-full aspect-[2/3] bg-[#171A1E] overflow-hidden">
                       {m.coverImage ? (
                         <Image
                           src={m.coverImage}
@@ -1178,7 +1178,7 @@ export default function HomePage() {
                         </div>
                       )}
                       {/* Bottom scrim */}
-                      <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0b0f19]/80 to-transparent" />
+                      <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0A0B0D]/80 to-transparent" />
 
                       {m.contentRating === "SUGGESTIVE_18" && (
                         <div className="absolute top-2.5 left-2.5">
@@ -1189,7 +1189,7 @@ export default function HomePage() {
                       )}
                       {meta?.rating && (
                         <div className="absolute top-2.5 right-2.5">
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#0b0f19]/85 text-[#fcd34d] ring-1 ring-white/10 backdrop-blur-md flex items-center gap-1">
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#0A0B0D]/85 text-[#fcd34d] ring-1 ring-white/10 backdrop-blur-md flex items-center gap-1">
                             <StarIcon className="w-2.5 h-2.5" />
                             {meta.rating}
                           </span>
@@ -1200,11 +1200,11 @@ export default function HomePage() {
                     {/* Info */}
                     <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
                       <div>
-                        <h3 className="text-sm font-bold text-white group-hover:text-[#a5b4fc] transition-colors line-clamp-1">
+                        <h3 className="text-sm font-bold text-white group-hover:text-[#F2F4F6] transition-colors line-clamp-2" title={m.title}>
                           {m.title}
                         </h3>
                         <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
-                          <span>{m.totalChapters} Ch.</span>
+                          <span className="tabular-nums">{m.totalChapters} Ch.</span>
                           <span aria-hidden>·</span>
                           <span className="font-mono text-[10px] text-slate-500">
                             {formatNumberingSource(m.chapterNumberingSource)}
@@ -1212,7 +1212,7 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      <div className="pt-2.5 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-[#a5b4fc]">
+                      <div className="pt-2.5 border-t border-[#262B31] flex items-center justify-between text-xs font-semibold text-[#E8B23A]">
                         <span>View Story Map</span>
                         <ArrowIcon className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                       </div>
@@ -1226,14 +1226,14 @@ export default function HomePage() {
             {totalFiltered > mediaList.length && (
               <div className="mt-12 flex flex-col items-center justify-center gap-3">
                 <p className="text-xs text-slate-400 font-medium">
-                  Showing <span className="text-white font-bold">{mediaList.length}</span> of{" "}
-                  <span className="text-white font-bold">{totalFiltered}</span> series
+                  Showing <span className="text-white font-bold tabular-nums">{mediaList.length}</span> of{" "}
+                  <span className="text-white font-bold tabular-nums">{totalFiltered}</span> series
                 </p>
                 <button
                   type="button"
                   onClick={handleLoadMore}
                   disabled={loadingMore}
-                  className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-sm font-semibold shadow-lg shadow-indigo-950/50 hover:shadow-indigo-500/25 ring-1 ring-white/10 transition-all cursor-pointer flex items-center gap-2"
+                  className="px-6 py-3 rounded-xl bg-[#E8B23A] hover:bg-[#F3C55F] active:bg-[#C4932A] disabled:opacity-60 text-[#17130A] text-sm font-semibold transition-colors cursor-pointer flex items-center gap-2"
                 >
                   <span>{loadingMore ? "Loading…" : "Show More"}</span>
                 </button>

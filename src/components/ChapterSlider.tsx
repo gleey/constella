@@ -113,7 +113,7 @@ export default function ChapterSlider({
           }}
           aria-label="Chapter"
         />
-        <span className="text-[11px] sm:text-xs font-mono font-bold text-white bg-white/5 ring-1 ring-white/10 rounded-md px-1.5 sm:px-2 py-0.5 min-w-[6ch] text-center shrink-0">
+        <span className="text-[11px] sm:text-xs font-mono font-bold tabular-nums text-white bg-white/5 ring-1 ring-white/10 rounded-md px-1.5 sm:px-2 py-0.5 min-w-[6ch] text-center shrink-0">
           {shownChapter}/{totalChapters}
         </span>
       </div>
@@ -143,7 +143,7 @@ export default function ChapterSlider({
               value={jumpVal}
               onChange={(e) => setJumpVal(e.target.value)}
               autoFocus
-              className="w-16 px-2 py-1 text-xs bg-[#0b0f19] ring-1 ring-indigo-500/60 rounded-md text-white placeholder-slate-500 focus:outline-none"
+              className="w-16 px-2 py-1 text-xs bg-[#0A0B0D] ring-1 ring-indigo-500/60 rounded-md text-white placeholder-slate-500 focus:outline-none"
             />
             <button
               type="submit"

@@ -15,7 +15,7 @@ export default function Navbar() {
   ];
 
   return (
-    <nav className="sticky top-0 z-40 border-b border-white/5 bg-[#0b0f19]/80 backdrop-blur-xl">
+    <nav className="sticky top-0 z-40 border-b border-white/5 bg-[#0A0B0D]/80 backdrop-blur-xl">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center gap-3 sm:gap-7">
         {/* Logo + links */}
         <Link href="/" className="flex items-center gap-2.5 shrink-0">

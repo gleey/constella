@@ -603,7 +603,7 @@ export default function GraphCanvas({
 
       {/* Cytoscape init fallback (no more full-page crash) */}
       {initError && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0b0f19]/95 text-center px-6">
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#0A0B0D]/95 text-center px-6">
           <p className="text-sm font-semibold text-red-300">The character map could not be drawn</p>
           <p className="text-xs text-slate-400 mt-2">Try another chapter or reload the page.</p>
         </div>
@@ -637,7 +637,7 @@ export default function GraphCanvas({
 
       {/* Canvas Hint */}
       <div className="absolute bottom-4 right-4 z-10 pointer-events-none hidden sm:block">
-        <span className="text-[11px] text-slate-400 bg-[#0b0f19]/90 px-3 py-1.5 rounded-full border border-[#1e293b]">
+        <span className="text-[11px] text-slate-400 bg-[#0A0B0D]/90 px-3 py-1.5 rounded-full border border-[#1e293b]">
           Layout follows active relations • Unconnected characters separated • Dashed grey = debut unknown • Line colour = relation type • Click a node for bio & relations
         </span>
       </div>

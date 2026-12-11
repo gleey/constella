@@ -845,9 +845,9 @@ export default function AdminPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0f19] text-slate-200 aurora">
+    <div className="min-h-screen bg-[#0A0B0D] text-slate-200 aurora">
       {/* Header bar */}
-      <header className="border-b border-white/5 bg-[#0b0f19]/80 backdrop-blur-xl">
+      <header className="border-b border-white/5 bg-[#0A0B0D]/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-7">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
             <div>
@@ -1483,10 +1483,10 @@ export default function AdminPage() {
                           width={40}
                           height={56}
                           unoptimized
-                          className="w-10 h-14 object-cover rounded bg-[#0b0f19] shrink-0"
+                          className="w-10 h-14 object-cover rounded bg-[#0A0B0D] shrink-0"
                         />
                       ) : (
-                        <div className="w-10 h-14 rounded bg-[#0b0f19] shrink-0" />
+                        <div className="w-10 h-14 rounded bg-[#0A0B0D] shrink-0" />
                       )}
                       <div className="flex-1 min-w-0">
                         <div className="text-sm font-semibold text-white truncate">{res.title}</div>
@@ -1510,7 +1510,7 @@ export default function AdminPage() {
               <h3 className="font-bold text-white text-base">Ingestion Settings</h3>
 
               {selectedMedia ? (
-                <div className="p-3 rounded-lg bg-[#0b0f19] ring-1 ring-white/10 flex gap-3 items-center">
+                <div className="p-3 rounded-lg bg-[#0A0B0D] ring-1 ring-white/10 flex gap-3 items-center">
                   {selectedMedia.coverImage ? (
                     <Image
                       src={selectedMedia.coverImage}
@@ -1529,7 +1529,7 @@ export default function AdminPage() {
                   </div>
                 </div>
               ) : (
-                <div className="p-4 rounded-lg bg-[#0b0f19] ring-1 ring-white/10 text-xs text-slate-500 text-center">
+                <div className="p-4 rounded-lg bg-[#0A0B0D] ring-1 ring-white/10 text-xs text-slate-500 text-center">
                   Select a manga/manhwa from the left panel to configure ingestion
                 </div>
               )}
@@ -1543,7 +1543,7 @@ export default function AdminPage() {
                   value={wikiSubdomain}
                   onChange={(e) => setWikiSubdomain(e.target.value)}
                   placeholder="e.g. solo-leveling"
-                  className="w-full bg-[#0b0f19] ring-1 ring-white/10 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-[#818cf8]"
+                  className="w-full bg-[#0A0B0D] ring-1 ring-white/10 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-[#818cf8]"
                 />
                 <span className="text-[11px] text-slate-500 mt-1 block">
                   Scrapes character pages from https://&#123;subdomain&#125;.fandom.com
@@ -1557,7 +1557,7 @@ export default function AdminPage() {
                 <select
                   value={chapterNumberingSource}
                   onChange={(e) => setChapterNumberingSource(e.target.value as "official_en" | "raw_kr" | "raw_jp")}
-                  className="w-full bg-[#0b0f19] ring-1 ring-white/10 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-[#818cf8]"
+                  className="w-full bg-[#0A0B0D] ring-1 ring-white/10 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-[#818cf8]"
                 >
                   <option value="official_en">Official English Translation (Webtoon/Tapas)</option>
                   <option value="raw_kr">Raw Korean (Kakao/Naver)</option>
@@ -1574,7 +1574,7 @@ export default function AdminPage() {
                   value={totalChapters}
                   onChange={(e) => setTotalChapters(Number(e.target.value))}
                   min={1}
-                  className="w-full bg-[#0b0f19] ring-1 ring-white/10 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-[#818cf8]"
+                  className="w-full bg-[#0A0B0D] ring-1 ring-white/10 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-[#818cf8]"
                 />
               </div>
 
@@ -1584,7 +1584,7 @@ export default function AdminPage() {
                   id="autoPublish"
                   checked={autoPublish}
                   onChange={(e) => setAutoPublish(e.target.checked)}
-                  className="rounded border-white/10 bg-[#0b0f19] text-[#818cf8] focus:ring-0"
+                  className="rounded border-white/10 bg-[#0A0B0D] text-[#818cf8] focus:ring-0"
                 />
                 <label htmlFor="autoPublish" className="text-xs text-slate-300 cursor-pointer">
                   Direct Publish (parse with Gemini &amp; immediately promote clean data to graph)
@@ -1601,7 +1601,7 @@ export default function AdminPage() {
 
               {/* Logs */}
               {ingestLogs.length > 0 && (
-                <div className="p-3 rounded-lg bg-[#0b0f19] ring-1 ring-white/10 space-y-1 text-xs font-mono max-h-48 overflow-y-auto">
+                <div className="p-3 rounded-lg bg-[#0A0B0D] ring-1 ring-white/10 space-y-1 text-xs font-mono max-h-48 overflow-y-auto">
                   {ingestLogs.map((log, i) => (
                     <div key={i} className="text-slate-300">
                       {log}
@@ -1626,7 +1626,7 @@ export default function AdminPage() {
                     value={newRelForm.sourceCharacterId}
                     onChange={(e) => setNewRelForm({ ...newRelForm, sourceCharacterId: e.target.value })}
                     required
-                    className="w-full bg-[#0b0f19] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
+                    className="w-full bg-[#0A0B0D] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
                   >
                     <option value="">Select source...</option>
                     {characters.map((c) => (
@@ -1643,7 +1643,7 @@ export default function AdminPage() {
                     value={newRelForm.targetCharacterId}
                     onChange={(e) => setNewRelForm({ ...newRelForm, targetCharacterId: e.target.value })}
                     required
-                    className="w-full bg-[#0b0f19] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
+                    className="w-full bg-[#0A0B0D] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
                   >
                     <option value="">Select target...</option>
                     {characters.map((c) => (
@@ -1662,7 +1662,7 @@ export default function AdminPage() {
                     onChange={(e) => setNewRelForm({ ...newRelForm, relationType: e.target.value })}
                     required
                     placeholder="e.g. Ally, Enemy, Mentor"
-                    className="w-full bg-[#0b0f19] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
+                    className="w-full bg-[#0A0B0D] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
                   />
                 </div>
 
@@ -1674,7 +1674,7 @@ export default function AdminPage() {
                     onChange={(e) => setNewRelForm({ ...newRelForm, validFrom: Number(e.target.value) })}
                     min={1}
                     required
-                    className="w-full bg-[#0b0f19] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
+                    className="w-full bg-[#0A0B0D] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
                   />
                 </div>
 
@@ -1690,7 +1690,7 @@ export default function AdminPage() {
                       })
                     }
                     placeholder="Ongoing (null)"
-                    className="w-full bg-[#0b0f19] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
+                    className="w-full bg-[#0A0B0D] ring-1 ring-white/10 rounded-lg px-3 py-2 text-xs text-gray-200"
                   />
                 </div>
 
@@ -1720,7 +1720,7 @@ export default function AdminPage() {
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs text-slate-300">
-                    <thead className="bg-[#0b0f19] text-slate-400 uppercase tracking-wider text-[10px]">
+                    <thead className="bg-[#0A0B0D] text-slate-400 uppercase tracking-wider text-[10px]">
                       <tr>
                         <th className="p-3">Source Character</th>
                         <th className="p-3">Target Character</th>
@@ -1779,7 +1779,7 @@ export default function AdminPage() {
                                   type="text"
                                   value={relEditForm.relationType}
                                   onChange={(e) => setRelEditForm({ ...relEditForm, relationType: e.target.value })}
-                                  className="bg-[#0b0f19] ring-1 ring-white/10 rounded px-2 py-1 text-xs text-white"
+                                  className="bg-[#0A0B0D] ring-1 ring-white/10 rounded px-2 py-1 text-xs text-white"
                                 />
                               ) : (
                                 <span className="px-2 py-0.5 rounded bg-[#818cf8]/15 text-[#818cf8] border border-[#818cf8]/20 font-medium">
@@ -1794,7 +1794,7 @@ export default function AdminPage() {
                                   type="number"
                                   value={relEditForm.validFrom}
                                   onChange={(e) => setRelEditForm({ ...relEditForm, validFrom: Number(e.target.value) })}
-                                  className="w-16 bg-[#0b0f19] ring-1 ring-white/10 rounded px-2 py-1 text-xs text-white"
+                                  className="w-16 bg-[#0A0B0D] ring-1 ring-white/10 rounded px-2 py-1 text-xs text-white"
                                 />
                               ) : (
                                 `Ch. ${r.validFrom}`
@@ -1813,7 +1813,7 @@ export default function AdminPage() {
                                     })
                                   }
                                   placeholder="null"
-                                  className="w-16 bg-[#0b0f19] ring-1 ring-white/10 rounded px-2 py-1 text-xs text-white"
+                                  className="w-16 bg-[#0A0B0D] ring-1 ring-white/10 rounded px-2 py-1 text-xs text-white"
                                 />
                               ) : r.validUntil ? (
                                 `Ch. ${r.validUntil}`
@@ -1828,7 +1828,7 @@ export default function AdminPage() {
                                   type="checkbox"
                                   checked={relEditForm.isSensitive}
                                   onChange={(e) => setRelEditForm({ ...relEditForm, isSensitive: e.target.checked })}
-                                  className="rounded border-white/10 bg-[#0b0f19] text-[#818cf8]"
+                                  className="rounded border-white/10 bg-[#0A0B0D] text-[#818cf8]"
                                 />
                               ) : r.isSensitive ? (
                                 <span className="text-amber-300 font-semibold">Yes (Spoiler)</span>

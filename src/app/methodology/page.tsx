@@ -79,7 +79,7 @@ export default async function MethodologyPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0b0f19] aurora text-slate-100">
+    <div className="min-h-screen bg-[#0A0B0D] aurora text-slate-100">
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14 sm:py-20">
         <Link
           href="/"

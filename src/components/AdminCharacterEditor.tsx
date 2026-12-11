@@ -33,7 +33,7 @@ interface Character {
 }
 
 const inputCls =
-  "w-full bg-[#0b0f19] ring-1 ring-white/10 rounded px-2 py-1 text-xs text-white focus:outline-none focus:ring-indigo-500/40";
+  "w-full bg-[#0A0B0D] ring-1 ring-white/10 rounded px-2 py-1 text-xs text-white focus:outline-none focus:ring-indigo-500/40";
 
 export default function AdminCharacterEditor({ mediaId }: { mediaId: string }) {
   const [characters, setCharacters] = useState<Character[]>([]);
@@ -164,7 +164,7 @@ export default function AdminCharacterEditor({ mediaId }: { mediaId: string }) {
           <p className="text-[11px] text-slate-500">Tidak ada data.</p>
         ) : (
           rows.map((row, idx) => (
-            <div key={idx} className="rounded-lg bg-[#0b0f19] ring-1 ring-white/10 p-2 space-y-2">
+            <div key={idx} className="rounded-lg bg-[#0A0B0D] ring-1 ring-white/10 p-2 space-y-2">
               {kind === "descriptions" ? (
                 <textarea
                   value={row.text ?? ""}
@@ -207,7 +207,7 @@ export default function AdminCharacterEditor({ mediaId }: { mediaId: string }) {
                     type="checkbox"
                     checked={row.isSensitive}
                     onChange={(e) => updatePhase(kind, idx, { isSensitive: e.target.checked })}
-                    className="rounded border-white/10 bg-[#0b0f19]"
+                    className="rounded border-white/10 bg-[#0A0B0D]"
                   />
                   Spoiler
                 </label>
@@ -242,7 +242,7 @@ export default function AdminCharacterEditor({ mediaId }: { mediaId: string }) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Cari karakter..."
-          className="bg-[#0b0f19] ring-1 ring-white/10 rounded-lg px-3 py-1.5 text-xs text-gray-200 w-48 focus:outline-none focus:ring-indigo-500/40"
+          className="bg-[#0A0B0D] ring-1 ring-white/10 rounded-lg px-3 py-1.5 text-xs text-gray-200 w-48 focus:outline-none focus:ring-indigo-500/40"
         />
       </div>
 
@@ -377,7 +377,7 @@ export default function AdminCharacterEditor({ mediaId }: { mediaId: string }) {
                           type="checkbox"
                           checked={draft.debutKnown}
                           onChange={(e) => setDraft({ ...draft, debutKnown: e.target.checked })}
-                          className="rounded border-white/10 bg-[#0b0f19]"
+                          className="rounded border-white/10 bg-[#0A0B0D]"
                         />
                         Debut chapter terverifikasi (bukan estimasi)
                       </label>
@@ -386,7 +386,7 @@ export default function AdminCharacterEditor({ mediaId }: { mediaId: string }) {
                           type="checkbox"
                           checked={draft.isProtagonist}
                           onChange={(e) => setDraft({ ...draft, isProtagonist: e.target.checked })}
-                          className="rounded border-white/10 bg-[#0b0f19]"
+                          className="rounded border-white/10 bg-[#0A0B0D]"
                         />
                         Protagonist (MC)
                       </label>

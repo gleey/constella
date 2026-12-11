@@ -9,7 +9,7 @@ export default function GlobalError({
   reset: () => void;
 }) {
   return (
-    <div className="min-h-[70vh] bg-[#0b0f19] text-slate-100 flex items-center justify-center px-4">
+    <div className="min-h-[70vh] bg-[#0A0B0D] text-slate-100 flex items-center justify-center px-4">
       <div className="max-w-md w-full text-center space-y-4">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-rose-400">
           Unexpected Error

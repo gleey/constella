@@ -252,7 +252,7 @@ export default function StatusClient({ initialMedia, initialTotal }: StatusClien
                         No Cover
                       </div>
                     )}
-                    <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0b0f19]/80 to-transparent" />
+                    <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0A0B0D]/80 to-transparent" />
 
                     {/* Tier Badge */}
                     <div className="absolute top-2.5 left-2.5">

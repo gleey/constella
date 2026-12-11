@@ -202,11 +202,11 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
   };
 
   return (
-    <div className="relative w-full h-[calc(100dvh-3.5rem)] sm:h-[calc(100vh-4rem)] bg-[#0b0f19] overflow-hidden flex flex-col">
+    <div className="relative w-full h-[calc(100dvh-3.5rem)] sm:h-[calc(100vh-4rem)] bg-[#0A0B0D] overflow-hidden flex flex-col">
       {/* Top header / control bar.
           Mobile: baris 1 = judul + pencarian, baris 2 = slider selebar layar.
           Desktop: satu baris, slider di tengah. */}
-      <header className="border-b border-white/5 bg-[#0b0f19]/80 backdrop-blur-xl px-3 sm:px-4 py-2 sm:py-0 sm:h-16 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-4 shrink-0 z-30">
+      <header className="border-b border-white/5 bg-[#0A0B0D]/80 backdrop-blur-xl px-3 sm:px-4 py-2 sm:py-0 sm:h-16 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-4 shrink-0 z-30">
         {/* Left: back & media info */}
         <div className="col-start-1 row-start-1 flex items-center gap-2 sm:gap-3 min-w-0">
           <Link
@@ -312,9 +312,9 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
       </header>
 
       {/* Main graph viewport */}
-      <main className="relative flex-1 w-full h-full overflow-hidden p-3 bg-[#0b0f19] aurora">
+      <main className="relative flex-1 w-full h-full overflow-hidden p-3 bg-[#0A0B0D] aurora">
         {notFoundError && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0b0f19]/90 text-slate-300 px-4 text-center">
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0A0B0D]/90 text-slate-300 px-4 text-center">
             <p className="text-lg font-bold text-white">Series not found</p>
             <p className="text-xs text-slate-400 mt-1 max-w-sm">
               This series ID is invalid or no longer exists in the catalog.
@@ -329,7 +329,7 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
         )}
 
         {!notFoundError && loadError && !data && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0b0f19]/90 text-slate-300 px-4 text-center">
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0A0B0D]/90 text-slate-300 px-4 text-center">
             <p className="text-lg font-bold text-white">Unable to load the character map</p>
             <p className="text-xs text-slate-400 mt-1 max-w-sm">
               The server could not be reached. Retry the request or return to the catalog.
@@ -353,7 +353,7 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
         )}
 
         {!notFoundError && !loadError && loading && !data && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0b0f19]/80 backdrop-blur-sm text-slate-300">
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0A0B0D]/80 backdrop-blur-sm text-slate-300">
             <div className="w-12 h-12 border-4 border-white/10 border-t-indigo-400 rounded-full animate-spin mb-4" />
             <p className="text-sm font-semibold tracking-wide">
               Loading character map…

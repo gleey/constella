@@ -174,7 +174,7 @@ export default function FloatingPanel({
             </span>
           </h3>
 
-          <div className="bg-[#0b0f19]/70 p-3.5 rounded-xl ring-1 ring-white/5 text-sm text-slate-300 leading-relaxed">
+          <div className="bg-[#0A0B0D]/70 p-3.5 rounded-xl ring-1 ring-white/5 text-sm text-slate-300 leading-relaxed">
             {/* Embedded debut reference inside description box */}
             {node.debutKnown === false ? (
               <div className="mb-2.5 pb-2.5 border-b border-white/5 text-[11px] text-slate-400 flex items-center justify-between">
@@ -280,7 +280,7 @@ export default function FloatingPanel({
           </div>
 
           {relationships.length === 0 ? (
-            <div className="p-4 bg-[#0b0f19]/70 rounded-xl ring-1 ring-white/5 text-center">
+            <div className="p-4 bg-[#0A0B0D]/70 rounded-xl ring-1 ring-white/5 text-center">
               <p className="text-xs text-slate-400">
                 No relationships known at this chapter.
               </p>
@@ -295,7 +295,7 @@ export default function FloatingPanel({
                 return (
                   <div
                     key={edge.id}
-                    className="w-full group p-2.5 bg-[#0b0f19]/70 hover:bg-white/5 ring-1 ring-white/5 hover:ring-indigo-500/50 rounded-xl transition-all flex items-center justify-between gap-3 text-left"
+                    className="w-full group p-2.5 bg-[#0A0B0D]/70 hover:bg-white/5 ring-1 ring-white/5 hover:ring-indigo-500/50 rounded-xl transition-all flex items-center justify-between gap-3 text-left"
                   >
                     <button
                       type="button"
@@ -362,7 +362,7 @@ export default function FloatingPanel({
       </div>
 
       {/* Footer hints */}
-      <div className="px-4 py-2.5 bg-[#0b0f19]/80 border-t border-white/5 text-[10px] text-slate-500 flex items-center justify-between">
+      <div className="px-4 py-2.5 bg-[#0A0B0D]/80 border-t border-white/5 text-[10px] text-slate-500 flex items-center justify-between">
         <span>Tap a relationship to focus that character</span>
         <span className="hidden sm:inline">
           <kbd className="px-1.5 py-0.5 rounded bg-white/5 ring-1 ring-white/10 font-mono text-[9px] text-slate-400">

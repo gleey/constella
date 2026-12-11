@@ -12,7 +12,7 @@ const TOPICS = [
 ] as const;
 
 const fieldClass =
-  "w-full rounded-xl bg-[#0b0f19] ring-1 ring-white/10 focus:ring-indigo-500/60 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition";
+  "w-full rounded-xl bg-[#0A0B0D] ring-1 ring-white/10 focus:ring-indigo-500/60 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition";
 
 export default function ContactForm() {
   const [topic, setTopic] = useState<string>(TOPICS[0].value);
