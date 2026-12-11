@@ -1,8 +1,7 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element -- admin-only external-cover thumbs; next/image has no remote host config for AniList covers */
-
 import { useState, useEffect } from "react";
+import Image from "next/image";
 
 interface AdminDrawerProps {
   open: boolean;
@@ -403,9 +402,12 @@ export default function AdminDrawer({ open, onClose }: AdminDrawerProps) {
                         }}
                         className="flex gap-3 p-2.5 rounded-lg border border-gray-800 bg-gray-900/60 hover:border-indigo-500/60 hover:bg-gray-800/60 cursor-pointer transition-all"
                       >
-                        <img
+                        <Image
                           src={m.coverImage}
                           alt={m.title}
+                          width={48}
+                          height={64}
+                          unoptimized
                           className="w-12 h-16 object-cover rounded shadow"
                         />
                         <div className="min-w-0 flex-1">
@@ -428,9 +430,12 @@ export default function AdminDrawer({ open, onClose }: AdminDrawerProps) {
                 <div className="p-4 rounded-xl border border-indigo-500/40 bg-indigo-950/10 space-y-4">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <img
+                      <Image
                         src={selectedMedia.coverImage}
                         alt={selectedMedia.title}
+                        width={48}
+                        height={64}
+                        unoptimized
                         className="w-12 h-16 object-cover rounded shadow"
                       />
                       <div>

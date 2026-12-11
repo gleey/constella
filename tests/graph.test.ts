@@ -181,9 +181,6 @@ function assertNoForbiddenKeys(obj: unknown, path: string): void {
 
 // ── Raw DB records for cross-validation ─────────────────────────────────
 
-interface RawCharacter { id: string; introducedAtChapter: number; debutKnown: boolean }
-interface RawTemporal { validFrom: number; validUntil: number | null; characterId?: string }
-
 async function getRawData(mediaId: string) {
   const characters = await prisma.character.findMany({
     where: { mediaId },
@@ -430,10 +427,6 @@ async function runTests() {
     const jinwoo = g80.nodes.find(n => n.name === "Jin-U Seong");
     const cha = g80.nodes.find(n => n.name === "Hae-In Cha");
     assert(jinwoo && cha, "Both Jin-U Seong and Hae-In Cha should be present at ch80");
-    const rel = g80.edges.find(
-      e => (e.source === jinwoo!.id && e.target === cha!.id) ||
-           (e.source === cha!.id && e.target === jinwoo!.id),
-    );
     // Relationship may not exist in current DB — just verify both nodes are present
     pass("ch80: Jin-U Seong and Hae-In Cha present");
   } catch (err) {

@@ -144,8 +144,11 @@ export const config = {
     "/api/admin/:path*",
     "/api/pages/:path*",
     "/api/media/:path*",
-    // Match both /<ADMIN_PATH> and /<ADMIN_PATH>/* (sub-routes like /review, /ingest, /login)
-    "/:adminPath((?!api|_next|.*\\..*).*)",
-    "/:adminPath((?!api|_next|.*\\..*).*)/:path*",
+    // Match both /<ADMIN_PATH> and /<ADMIN_PATH>/* (sub-routes like /review, /ingest, /login).
+    // Known public top-level segments are excluded so the proxy does not run
+    // on public pages; the catch-all only remains for the (build-time unknown)
+    // custom ADMIN_PATH segment and unknown paths.
+    "/:adminPath((?!api|_next|media|about|methodology|status|contact|dmca|privacy|terms|sitemap\\.xml|robots\\.txt|favicon\\.ico|.*\\..*).*)",
+    "/:adminPath((?!api|_next|media|about|methodology|status|contact|dmca|privacy|terms|sitemap\\.xml|robots\\.txt|favicon\\.ico|.*\\..*).*)/:path*",
   ],
 };

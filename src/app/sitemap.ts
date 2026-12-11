@@ -18,7 +18,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ];
 
   try {
+    // Thin pages: series without any character render no graph, so keep them
+    // out of the sitemap until ingest populates their cast.
     const media = await prisma.media.findMany({
+      where: { characters: { some: {} } },
       select: { id: true },
       orderBy: { title: "asc" },
     });

@@ -9,6 +9,10 @@ type Health = {
   lastAppearanceMissing: number;
   mediaWithoutCharacters: number;
   pendingDrafts: number;
+  debutBeyondTotal: number;
+  descriptionsBeyondTotal: number;
+  statusesBeyondTotal: number;
+  relationshipsInvalidRange: number;
   invalidTimelineCount: number;
   debutCoverage: number;
   invalidTimelines: {
@@ -76,6 +80,10 @@ export default function AdminDataHealth() {
         ["Series without cast", health.mediaWithoutCharacters],
         ["Pending drafts", health.pendingDrafts],
         ["Invalid timelines", health.invalidTimelineCount],
+        ["Debuts beyond total", health.debutBeyondTotal],
+        ["Descriptions beyond total", health.descriptionsBeyondTotal],
+        ["Statuses beyond total", health.statusesBeyondTotal],
+        ["Relationships invalid range", health.relationshipsInvalidRange],
       ]
     : [];
 
@@ -103,7 +111,7 @@ export default function AdminDataHealth() {
             {metrics.map(([label, value]) => (
               <div key={label} className="rounded-2xl bg-white/[0.03] p-4 ring-1 ring-white/10">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</p>
-                <p className={`mt-2 text-2xl font-bold ${label === "Invalid timelines" && Number(value) > 0 ? "text-rose-300" : "text-white"}`}>
+                <p className={`mt-2 text-2xl font-bold ${(label === "Invalid timelines" || String(label).endsWith("beyond total") || label === "Relationships invalid range") && Number(value) > 0 ? "text-rose-300" : "text-white"}`}>
                   {value}
                 </p>
               </div>
