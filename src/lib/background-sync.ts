@@ -141,6 +141,35 @@ async function pruneSyncLogs() {
     .catch(() => {});
 }
 
+/** Bounded worker pool: at most `concurrency` workers pull items in order. */
+export async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  const limit = Math.max(1, Math.min(items.length, Math.floor(concurrency) || 1));
+  let next = 0;
+  const runners = Array.from({ length: limit }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      await worker(items[i], i);
+    }
+  });
+  await Promise.all(runners);
+}
+
+/**
+ * Parallel lore extraction width. Default 2; env LORE_SYNC_CONCURRENCY
+ * overrides (clamped 1-5). Set 1 to restore the old fully-sequential loop.
+ * ponytail: ceiling 5 guards free-tier rate limits; parsers already retry 429s.
+ */
+export function getLoreSyncConcurrency(): number {
+  const raw = Number.parseInt(process.env.LORE_SYNC_CONCURRENCY ?? "", 10);
+  if (!Number.isFinite(raw)) return 2;
+  return Math.min(5, Math.max(1, raw));
+}
+
+
 export function getBackgroundSyncStatus(): BackgroundSyncState {
   return { ...globalState, logs: [...globalState.logs] };
 }
@@ -949,263 +978,284 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
         }
       };
 
-      for (const dbChar of pendingChars) {
-        if (!isRunActive(runId)) break;
-        globalState.currentCharacter = dbChar.name;
-
-        // Fix broken character images while we're at it
-        if (isBrokenImageUrl(dbChar.imageUrl) && wikiSubdomain) {
-          try {
-            const liveImg = await fetchCharacterImage(wikiSubdomain, dbChar.name, dbChar.aliases);
-            if (liveImg) {
-              await prisma.character.update({ where: { id: dbChar.id }, data: { imageUrl: liveImg } });
-              dbChar.imageUrl = liveImg;
-            }
-          } catch {}
-        }
-
-        let parsed: GeminiParsedCharacter | null = null;
-        let wikiRes: { title: string; wikitext: string } | null = null;
-        let parsedFromWiki = false;
-
-        // Try Fandom wikitext → LLM parsing
-        if (wikiSubdomain) {
-          try {
-            wikiRes = await fetchCharacterWikitextSmart(wikiSubdomain, dbChar.name, dbChar.aliases);
-            if (wikiRes && wikiRes.wikitext.length > 400) {
-              const cleaned = cleanWikitextForLLM(wikiRes.wikitext, (await getExtractionSettings()).promptChars);
-              parsed = await parseCharacterWikitext(cleaned, dbChar.name, media.chapterNumberingSource, media.totalChapters);
-              parsedFromWiki = parsed !== null;
-            }
-          } catch {
-            // fallback
-          }
-        }
-
-        // Deterministic infobox relations — free (no tokens) and they name real
-        // relation types ("Father", "Spouse", "Enemy") between any two
-        // characters, not just the protagonist. When the wiki states them they
-        // replace the LLM's relationship guesses, so a pair is never written
-        // twice under two different types.
-        const infoboxRelations: WikiRelation[] = wikiRes ? parseInfoboxRelations(wikiRes.wikitext) : [];
-
-        // Fallback source 2: Wikipedia / Kitsu text → same LLM parser.
-        // Used when there is no Fandom wiki, or the wiki has no page for this
-        // character. Keeping the same parser means temporal chapter-bounding is
-        // enforced identically regardless of where the prose came from.
-        if (!parsed) {
-          try {
-            const alt = await fetchAltCharacterText(
-              media.title,
-              dbChar.name,
-              await getAltSynonyms(),
-              media.type === "MANHWA" ? "MANHWA" : "MANGA",
-            );
-            if (alt && alt.text.length >= 200) {
-              addLog(`[Lore Sync] ${dbChar.name}: memakai sumber alternatif (${alt.attribution}).`);
-              const cleaned = cleanWikitextForLLM(alt.text, (await getExtractionSettings()).promptChars);
-              parsed = await parseCharacterWikitext(
-                cleaned,
-                dbChar.name,
-                media.chapterNumberingSource,
-                media.totalChapters,
-              );
-            }
-          } catch {
-            // fall through to synthesis
-          }
-        }
-
-        // Fallback: LLM synthesis without wikitext
-        if (!parsed) {
-          try {
-            parsed = await synthesizeLoreFallback(dbChar.name, media.title, media.totalChapters, allNamesList);
-          } catch (e: unknown) {
-            addLog(`Sintesis lore dilewati untuk ${dbChar.name}: ${e instanceof Error ? e.message : String(e)}`);
-          }
-        }
-
-        const sourcedDebut = wikiRes ? parseDebutFromWikitext(wikiRes.wikitext) : null;
-        const verifiedDebut = sourcedDebut !== null && sourcedDebut <= media.totalChapters ? sourcedDebut : null;
-        const sourcedLast = wikiRes ? parseLastAppearanceFromWikitext(wikiRes.wikitext) : null;
-        const verifiedLast = sourcedLast !== null && sourcedLast <= media.totalChapters ? sourcedLast : null;
-        const introduced = verifiedDebut ?? (parsed
-          ? Math.min(Math.max(1, parsed.introducedAtChapter || 1), media.totalChapters)
-          : dbChar.introducedAtChapter);
-
-        // Review mode: AI output goes to the admin queue, not to the live graph.
-        // Deterministic infobox relations are free and reliable, so when there is
-        // no AI parse they still go straight to the graph below.
-        if (process.env.LORE_SYNC_REVIEW === "true" && parsed) {
-          // A parse skips human review only when it is grounded in this
-          // character's own Fandom page and every character/faction it names
-          // resolves against the database. Synthesized or ambiguous output
-          // still goes to the draft queue.
-          const { unresolvedNames } = resolveNames(
-            { relationships: parsed.relationships ?? [], factions: parsed.factions ?? [] },
-            dbCharacters,
-            factionRows,
-          );
-          const verified =
-            parsedFromWiki && unresolvedNames.length === 0 && (parsed.descriptions?.length ?? 0) > 0;
-
-          if (verified) {
-            addLog(`[Lore Auto-Approve] ${dbChar.name}: terverifikasi dari Fandom (${parsed.relationships?.length ?? 0} relasi) — langsung diterbitkan.`);
-          } else {
-            // Relationships auto-approve: written straight to the live graph
-            // (saveRelationships dedupes per pair+type), never parked in a
-            // draft. Wrong lines get fixed/deleted manually after the fact.
-            // Only the remaining lore (descriptions/statuses/factions) goes
-            // to the admin review queue.
-            const relationsToWrite =
-              (parsed.relationships?.length ?? 0) > 0
-                ? parsed.relationships
-                : infoboxRelations.map((r) => ({
-                    targetName: r.targetName,
-                    relationType: r.relationType,
-                    validFrom: introduced,
-                    validUntil: null as number | null,
-                    isSensitive: r.isSensitive,
-                  }));
-            const relWritten =
-              relationsToWrite.length > 0
-                ? await saveRelationships(dbChar.id, relationsToWrite, introduced)
-                : 0;
-
-            const draftParsed: GeminiParsedCharacter = { ...parsed, relationships: [] };
-            const hasOtherLore =
-              (draftParsed.descriptions?.length ?? 0) > 0 ||
-              (draftParsed.statuses?.length ?? 0) > 0 ||
-              (draftParsed.factions?.length ?? 0) > 0;
-            if (hasOtherLore) {
-              await upsertLoreDraft(dbChar, draftParsed, wikiRes?.wikitext ?? null);
-            }
-            addLog(
-              `${dbChar.name}: ${relWritten} relasi auto-approve (langsung live)${
-                hasOtherLore
-                  ? `, sisa lore masuk antrian review (${unresolvedNames.length} nama belum cocok)`
-                  : ", tanpa draft"
-              }.`,
-            );
-            await new Promise((r) => setTimeout(r, 2000));
-            continue;
-          }
-        }
-
-        if (!parsed) {
-          // No LLM parse, but the infobox still gave us real relations — write
-          // those rather than skipping the character entirely. The infobox
-          // timeline is written here too so it isn't gated behind AI output.
-          if (verifiedDebut !== null || verifiedLast !== null) {
-            const effectiveDebut = verifiedDebut ?? dbChar.introducedAtChapter;
-            const effectiveLast = lastAppearanceAfterDebut(
-              effectiveDebut,
-              verifiedLast ?? dbChar.lastAppearanceChapter,
-            );
-            await prisma.character.update({
-              where: { id: dbChar.id },
-              data: {
-                ...(verifiedDebut !== null
-                  ? { introducedAtChapter: verifiedDebut, debutKnown: true }
-                  : {}),
-                ...(verifiedLast !== null || effectiveLast !== dbChar.lastAppearanceChapter
-                  ? { lastAppearanceChapter: effectiveLast }
-                  : {}),
-              },
-            });
-          }
-          if (infoboxRelations.length > 0) {
-            const written = await saveRelationships(dbChar.id, infoboxRelations, dbChar.introducedAtChapter);
-            addLog(`${dbChar.name}: ${written} relasi infobox (tanpa parse LLM).`);
-          }
-          continue;
-        }
-
-        const safeLast = lastAppearanceAfterDebut(
-          introduced,
-          verifiedLast ?? dbChar.lastAppearanceChapter,
+      // Serialize relationship writes only: delete-then-create per pair would
+      // race under concurrency (duplicate pair+type rows). LLM parses stay
+      // parallel; these writes are fast DB ops.
+      let relChain: Promise<unknown> = Promise.resolve();
+      const withRelLock = <T>(fn: () => Promise<T>): Promise<T> => {
+        const run = relChain.then(fn, fn);
+        relChain = run.then(
+          () => {},
+          () => {},
         );
+        return run;
+      };
 
-        // Save debut chapter + last appearance
-        await prisma.character.update({
-          where: { id: dbChar.id },
-          data: {
-            introducedAtChapter: introduced,
-            ...(verifiedDebut !== null ? { debutKnown: true } : {}),
-            ...(verifiedLast !== null || safeLast !== dbChar.lastAppearanceChapter
-              ? { lastAppearanceChapter: safeLast }
-              : {}),
-          },
-        });
-
-        // Save Descriptions
-        if (parsed.descriptions && parsed.descriptions.length > 0) {
-          await prisma.characterDescription.deleteMany({ where: { characterId: dbChar.id } });
-          for (const d of parsed.descriptions) {
-            const vFrom = Math.max(1, d.validFrom || introduced);
-            const vUntil = d.validUntil !== null && d.validUntil > vFrom ? d.validUntil : null;
-            // Guard against AI hallucination assigning another character's lore:
-            // reject descriptions that explicitly start with a different character's full name.
-            const startsWithOther = dbCharacters.some(o =>
-              o.id !== dbChar.id && d.text.toLowerCase().startsWith(o.name.toLowerCase())
-            );
-            if (startsWithOther) {
-              addLog(`[Lore Sync] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain).`);
-              continue;
-            }
-            try {
-              validateTemporalBounds(vFrom, vUntil);
-              await prisma.characterDescription.create({
-                data: {
-                  characterId: dbChar.id,
-                  text: d.text,
-                  validFrom: vFrom,
-                  validUntil: vUntil,
-                  isSensitive: Boolean(d.isSensitive),
-                },
-              });
-            } catch {}
-          }
-        }
-
-        // Save Statuses
-        if (parsed.statuses && parsed.statuses.length > 0) {
-          await prisma.characterStatus.deleteMany({ where: { characterId: dbChar.id } });
-          for (const s of parsed.statuses) {
-            const vFrom = Math.max(1, s.validFrom || introduced);
-            const vUntil = s.validUntil !== null && s.validUntil > vFrom ? s.validUntil : null;
-            try {
-              validateTemporalBounds(vFrom, vUntil);
-              await prisma.characterStatus.create({
-                data: {
-                  characterId: dbChar.id,
-                  status: s.status || "Alive",
-                  validFrom: vFrom,
-                  validUntil: vUntil,
-                  isSensitive: Boolean(s.isSensitive),
-                },
-              });
-            } catch {}
-          }
-        }
-
-        // Save Relationships
-        // AI phases carry reveal chapters (including an "Unknown" phase for
-        // secret relations); the timeless infobox is only a fallback.
-        const relationsToSave =
-          (parsed.relationships?.length ?? 0) > 0
-            ? (parsed.relationships ?? [])
-            : infoboxRelations.map((r) => ({ ...r, isSensitive: false }));
-        if (relationsToSave.length > 0) {
-          const written = await saveRelationships(dbChar.id, relationsToSave, introduced);
-          if (written > 0 && infoboxRelations.length > 0) {
-            addLog(`${dbChar.name}: ${written} relasi infobox (${infoboxRelations.map((r) => r.relationType).filter((t, i, a) => a.indexOf(t) === i).join(", ")}).`);
-          }
-        }
-
-        addLog(`Lore karakter ${dbChar.name} berhasil diekstrak.`);
-        await new Promise((r) => setTimeout(r, 2000)); // rate limit buffer
+      const concurrency = getLoreSyncConcurrency();
+      if (concurrency > 1) {
+        addLog(`[Lore Sync] ${media.title}: ekstraksi paralel (konkurensi ${concurrency}). Set LORE_SYNC_CONCURRENCY=1 untuk sekuensial.`);
       }
+      await runWithConcurrency(pendingChars, concurrency, async (dbChar) => {
+        if (!isRunActive(runId)) return;
+        globalState.currentCharacter = dbChar.name;
+        try {
+
+          // Fix broken character images while we're at it
+          if (isBrokenImageUrl(dbChar.imageUrl) && wikiSubdomain) {
+            try {
+              const liveImg = await fetchCharacterImage(wikiSubdomain, dbChar.name, dbChar.aliases);
+              if (liveImg) {
+                await prisma.character.update({ where: { id: dbChar.id }, data: { imageUrl: liveImg } });
+                dbChar.imageUrl = liveImg;
+              }
+            } catch {}
+          }
+
+          let parsed: GeminiParsedCharacter | null = null;
+          let wikiRes: { title: string; wikitext: string } | null = null;
+          let parsedFromWiki = false;
+
+          // Try Fandom wikitext → LLM parsing
+          if (wikiSubdomain) {
+            try {
+              wikiRes = await fetchCharacterWikitextSmart(wikiSubdomain, dbChar.name, dbChar.aliases);
+              if (wikiRes && wikiRes.wikitext.length > 400) {
+                const cleaned = cleanWikitextForLLM(wikiRes.wikitext, (await getExtractionSettings()).promptChars);
+                parsed = await parseCharacterWikitext(cleaned, dbChar.name, media.chapterNumberingSource, media.totalChapters);
+                parsedFromWiki = parsed !== null;
+              }
+            } catch {
+              // fallback
+            }
+          }
+
+          // Deterministic infobox relations — free (no tokens) and they name real
+          // relation types ("Father", "Spouse", "Enemy") between any two
+          // characters, not just the protagonist. When the wiki states them they
+          // replace the LLM's relationship guesses, so a pair is never written
+          // twice under two different types.
+          const infoboxRelations: WikiRelation[] = wikiRes ? parseInfoboxRelations(wikiRes.wikitext) : [];
+
+          // Fallback source 2: Wikipedia / Kitsu text → same LLM parser.
+          // Used when there is no Fandom wiki, or the wiki has no page for this
+          // character. Keeping the same parser means temporal chapter-bounding is
+          // enforced identically regardless of where the prose came from.
+          if (!parsed) {
+            try {
+              const alt = await fetchAltCharacterText(
+                media.title,
+                dbChar.name,
+                await getAltSynonyms(),
+                media.type === "MANHWA" ? "MANHWA" : "MANGA",
+              );
+              if (alt && alt.text.length >= 200) {
+                addLog(`[Lore Sync] ${dbChar.name}: memakai sumber alternatif (${alt.attribution}).`);
+                const cleaned = cleanWikitextForLLM(alt.text, (await getExtractionSettings()).promptChars);
+                parsed = await parseCharacterWikitext(
+                  cleaned,
+                  dbChar.name,
+                  media.chapterNumberingSource,
+                  media.totalChapters,
+                );
+              }
+            } catch {
+              // fall through to synthesis
+            }
+          }
+
+          // Fallback: LLM synthesis without wikitext
+          if (!parsed) {
+            try {
+              parsed = await synthesizeLoreFallback(dbChar.name, media.title, media.totalChapters, allNamesList);
+            } catch (e: unknown) {
+              addLog(`Sintesis lore dilewati untuk ${dbChar.name}: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+
+          const sourcedDebut = wikiRes ? parseDebutFromWikitext(wikiRes.wikitext) : null;
+          const verifiedDebut = sourcedDebut !== null && sourcedDebut <= media.totalChapters ? sourcedDebut : null;
+          const sourcedLast = wikiRes ? parseLastAppearanceFromWikitext(wikiRes.wikitext) : null;
+          const verifiedLast = sourcedLast !== null && sourcedLast <= media.totalChapters ? sourcedLast : null;
+          const introduced = verifiedDebut ?? (parsed
+            ? Math.min(Math.max(1, parsed.introducedAtChapter || 1), media.totalChapters)
+            : dbChar.introducedAtChapter);
+
+          // Review mode: AI output goes to the admin queue, not to the live graph.
+          // Deterministic infobox relations are free and reliable, so when there is
+          // no AI parse they still go straight to the graph below.
+          if (process.env.LORE_SYNC_REVIEW === "true" && parsed) {
+            // A parse skips human review only when it is grounded in this
+            // character's own Fandom page and every character/faction it names
+            // resolves against the database. Synthesized or ambiguous output
+            // still goes to the draft queue.
+            const { unresolvedNames } = resolveNames(
+              { relationships: parsed.relationships ?? [], factions: parsed.factions ?? [] },
+              dbCharacters,
+              factionRows,
+            );
+            const verified =
+              parsedFromWiki && unresolvedNames.length === 0 && (parsed.descriptions?.length ?? 0) > 0;
+
+            if (verified) {
+              addLog(`[Lore Auto-Approve] ${dbChar.name}: terverifikasi dari Fandom (${parsed.relationships?.length ?? 0} relasi) — langsung diterbitkan.`);
+            } else {
+              // Relationships auto-approve: written straight to the live graph
+              // (saveRelationships dedupes per pair+type), never parked in a
+              // draft. Wrong lines get fixed/deleted manually after the fact.
+              // Only the remaining lore (descriptions/statuses/factions) goes
+              // to the admin review queue.
+              const relationsToWrite =
+                (parsed.relationships?.length ?? 0) > 0
+                  ? parsed.relationships
+                  : infoboxRelations.map((r) => ({
+                      targetName: r.targetName,
+                      relationType: r.relationType,
+                      validFrom: introduced,
+                      validUntil: null as number | null,
+                      isSensitive: r.isSensitive,
+                    }));
+              const relWritten =
+                relationsToWrite.length > 0
+                  ? await withRelLock(() => saveRelationships(dbChar.id, relationsToWrite, introduced))
+                  : 0;
+
+              const draftParsed: GeminiParsedCharacter = { ...parsed, relationships: [] };
+              const hasOtherLore =
+                (draftParsed.descriptions?.length ?? 0) > 0 ||
+                (draftParsed.statuses?.length ?? 0) > 0 ||
+                (draftParsed.factions?.length ?? 0) > 0;
+              if (hasOtherLore) {
+                await upsertLoreDraft(dbChar, draftParsed, wikiRes?.wikitext ?? null);
+              }
+              addLog(
+                `${dbChar.name}: ${relWritten} relasi auto-approve (langsung live)${
+                  hasOtherLore
+                    ? `, sisa lore masuk antrian review (${unresolvedNames.length} nama belum cocok)`
+                    : ", tanpa draft"
+                }.`,
+              );
+              await new Promise((r) => setTimeout(r, 2000));
+              return;
+            }
+          }
+
+          if (!parsed) {
+            // No LLM parse, but the infobox still gave us real relations — write
+            // those rather than skipping the character entirely. The infobox
+            // timeline is written here too so it isn't gated behind AI output.
+            if (verifiedDebut !== null || verifiedLast !== null) {
+              const effectiveDebut = verifiedDebut ?? dbChar.introducedAtChapter;
+              const effectiveLast = lastAppearanceAfterDebut(
+                effectiveDebut,
+                verifiedLast ?? dbChar.lastAppearanceChapter,
+              );
+              await prisma.character.update({
+                where: { id: dbChar.id },
+                data: {
+                  ...(verifiedDebut !== null
+                    ? { introducedAtChapter: verifiedDebut, debutKnown: true }
+                    : {}),
+                  ...(verifiedLast !== null || effectiveLast !== dbChar.lastAppearanceChapter
+                    ? { lastAppearanceChapter: effectiveLast }
+                    : {}),
+                },
+              });
+            }
+            if (infoboxRelations.length > 0) {
+              const written = await withRelLock(() => saveRelationships(dbChar.id, infoboxRelations, dbChar.introducedAtChapter));
+              addLog(`${dbChar.name}: ${written} relasi infobox (tanpa parse LLM).`);
+            }
+            return;
+          }
+
+          const safeLast = lastAppearanceAfterDebut(
+            introduced,
+            verifiedLast ?? dbChar.lastAppearanceChapter,
+          );
+
+          // Save debut chapter + last appearance
+          await prisma.character.update({
+            where: { id: dbChar.id },
+            data: {
+              introducedAtChapter: introduced,
+              ...(verifiedDebut !== null ? { debutKnown: true } : {}),
+              ...(verifiedLast !== null || safeLast !== dbChar.lastAppearanceChapter
+                ? { lastAppearanceChapter: safeLast }
+                : {}),
+            },
+          });
+
+          // Save Descriptions
+          if (parsed.descriptions && parsed.descriptions.length > 0) {
+            await prisma.characterDescription.deleteMany({ where: { characterId: dbChar.id } });
+            for (const d of parsed.descriptions) {
+              const vFrom = Math.max(1, d.validFrom || introduced);
+              const vUntil = d.validUntil !== null && d.validUntil > vFrom ? d.validUntil : null;
+              // Guard against AI hallucination assigning another character's lore:
+              // reject descriptions that explicitly start with a different character's full name.
+              const startsWithOther = dbCharacters.some(o =>
+                o.id !== dbChar.id && d.text.toLowerCase().startsWith(o.name.toLowerCase())
+              );
+              if (startsWithOther) {
+                addLog(`[Lore Sync] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain).`);
+                continue;
+              }
+              try {
+                validateTemporalBounds(vFrom, vUntil);
+                await prisma.characterDescription.create({
+                  data: {
+                    characterId: dbChar.id,
+                    text: d.text,
+                    validFrom: vFrom,
+                    validUntil: vUntil,
+                    isSensitive: Boolean(d.isSensitive),
+                  },
+                });
+              } catch {}
+            }
+          }
+
+          // Save Statuses
+          if (parsed.statuses && parsed.statuses.length > 0) {
+            await prisma.characterStatus.deleteMany({ where: { characterId: dbChar.id } });
+            for (const s of parsed.statuses) {
+              const vFrom = Math.max(1, s.validFrom || introduced);
+              const vUntil = s.validUntil !== null && s.validUntil > vFrom ? s.validUntil : null;
+              try {
+                validateTemporalBounds(vFrom, vUntil);
+                await prisma.characterStatus.create({
+                  data: {
+                    characterId: dbChar.id,
+                    status: s.status || "Alive",
+                    validFrom: vFrom,
+                    validUntil: vUntil,
+                    isSensitive: Boolean(s.isSensitive),
+                  },
+                });
+              } catch {}
+            }
+          }
+
+          // Save Relationships
+          // AI phases carry reveal chapters (including an "Unknown" phase for
+          // secret relations); the timeless infobox is only a fallback.
+          const relationsToSave =
+            (parsed.relationships?.length ?? 0) > 0
+              ? (parsed.relationships ?? [])
+              : infoboxRelations.map((r) => ({ ...r, isSensitive: false }));
+          if (relationsToSave.length > 0) {
+            const written = await withRelLock(() => saveRelationships(dbChar.id, relationsToSave, introduced));
+            if (written > 0 && infoboxRelations.length > 0) {
+              addLog(`${dbChar.name}: ${written} relasi infobox (${infoboxRelations.map((r) => r.relationType).filter((t, i, a) => a.indexOf(t) === i).join(", ")}).`);
+            }
+          }
+
+          addLog(`Lore karakter ${dbChar.name} berhasil diekstrak.`);
+          await new Promise((r) => setTimeout(r, 2000)); // rate limit buffer
+        } catch (err: unknown) {
+          addLog(`Error lore sync ${dbChar.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      });
 
       globalState.completedSeries++;
       globalState.progress = Math.round((globalState.completedSeries / globalState.totalSeries) * 100);
