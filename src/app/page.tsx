@@ -548,16 +548,6 @@ export default function HomePage() {
     return [...featuredMedia, ...featuredMedia, ...featuredMedia];
   }, [featuredMedia]);
 
-  // Auto-scroll to the middle set on mount
-  useEffect(() => {
-    if (carouselRef.current && featuredMedia.length > 0) {
-      const el = carouselRef.current;
-      const singleSetWidth = el.scrollWidth / 3;
-      el.scrollLeft = singleSetWidth + (singleSetWidth - el.clientWidth) / 2;
-      loopWidthRef.current = singleSetWidth;
-    }
-  }, [featuredMedia.length]);
-
   // Handle infinite scroll wrapping on scroll event
   const handleCarouselScroll = () => {
     const el = carouselRef.current;
