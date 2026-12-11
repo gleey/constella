@@ -322,7 +322,7 @@ export default function HomePage() {
   const preventCardClickRef = useRef(false);
   const dragStartX = useRef(0);
   const dragStartScrollLeft = useRef(0);
-  const loopWidthRef = useRef(0);
+  const wrapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Close search dropdown on outside click
   useEffect(() => {
@@ -407,17 +407,26 @@ export default function HomePage() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  // Auto-scroll carousel to middle item on mount so users can swipe both left and right
+  // Auto-scroll carousel to middle item on mount so users can swipe both left and right.
+  // Depends on `loading` too: the rail only mounts after the catalog fetch
+  // settles, and positioning before that (ref still null) would silently
+  // leave the rail at its left edge with no loop buffer on that side.
   useEffect(() => {
-    if (carouselRef.current && featuredMedia.length > 0) {
-      const el = carouselRef.current;
-      const singleSetWidth = el.scrollWidth / 3;
-      if (singleSetWidth > 0) {
-        el.scrollLeft = singleSetWidth + (singleSetWidth - el.clientWidth) / 2;
-        loopWidthRef.current = singleSetWidth;
-      }
+    if (loading || !carouselRef.current || featuredMedia.length === 0) return;
+    const el = carouselRef.current;
+    // Measure one set exactly from DOM (item N start − item 0 start) so the
+    // wrap jump lands pixel-perfect regardless of padding/gaps.
+    const first = el.children[0] as HTMLElement | undefined;
+    const boundary = el.children[featuredMedia.length] as HTMLElement | undefined;
+    const singleSetWidth =
+      first && boundary ? boundary.offsetLeft - first.offsetLeft : Math.floor(el.scrollWidth / 3);
+    if (singleSetWidth > 0) {
+      // Instant jump (scroll-smooth class would animate this assignment).
+      el.style.scrollBehavior = "auto";
+      el.scrollLeft = singleSetWidth + (singleSetWidth - el.clientWidth) / 2;
+      el.style.scrollBehavior = "";
     }
-  }, [featuredMedia.length]);
+  }, [featuredMedia.length, loading]);
   useEffect(() => {
     let active = true;
     fetch("/api/media?featured=1")
@@ -548,16 +557,36 @@ export default function HomePage() {
     return [...featuredMedia, ...featuredMedia, ...featuredMedia];
   }, [featuredMedia]);
 
-  // Handle infinite scroll wrapping on scroll event
-  const handleCarouselScroll = () => {
+  // Infinite loop: the set is rendered 3× and the view starts on the middle
+  // copy. Wrap jumps must be instant (scroll-smooth would animate them and
+  // re-trigger onScroll mid-flight). While dragging, wrap immediately; for
+  // button/wheel/touch-momentum scrolling, wrap once scrolling settles —
+  // the outer copies give a full set of buffer so no end is ever reached.
+  const wrapCarouselIfNeeded = () => {
     const el = carouselRef.current;
-    if (!el || loopWidthRef.current === 0) return;
-    const singleWidth = loopWidthRef.current;
-    if (el.scrollLeft < singleWidth * 0.5) {
-      el.scrollLeft += singleWidth;
-    } else if (el.scrollLeft > singleWidth * 2.5) {
-      el.scrollLeft -= singleWidth;
+    if (!el || el.children.length < 3) return;
+    // Re-measure every wrap: card widths change at breakpoints (w-64 → md:w-72),
+    // so a cached width can go stale on resize and misalign the jump.
+    const n = Math.floor(el.children.length / 3);
+    const first = el.children[0] as HTMLElement;
+    const boundary = el.children[n] as HTMLElement;
+    const singleWidth = boundary.offsetLeft - first.offsetLeft;
+    if (singleWidth <= 0) return;
+    if (el.scrollLeft < singleWidth * 0.5 || el.scrollLeft > singleWidth * 2.5) {
+      const delta = el.scrollLeft < singleWidth * 0.5 ? singleWidth : -singleWidth;
+      el.style.scrollBehavior = "auto";
+      el.scrollLeft += delta;
+      el.style.scrollBehavior = "";
     }
+  };
+
+  const handleCarouselScroll = () => {
+    if (isDraggingRef.current) {
+      wrapCarouselIfNeeded();
+      return;
+    }
+    if (wrapTimerRef.current) clearTimeout(wrapTimerRef.current);
+    wrapTimerRef.current = setTimeout(wrapCarouselIfNeeded, 120);
   };
 
   const scrollLeft = () => {
