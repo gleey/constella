@@ -134,9 +134,12 @@ export async function GET(req: NextRequest) {
     });
     const fallbackPool =
       pool.length >= 20
-        ? pool
+        ? []
         : await prisma.media.findMany({
-            where: { contentRating: { not: "SUGGESTIVE_18" } },
+            where: {
+              contentRating: { not: "SUGGESTIVE_18" },
+              id: { notIn: pool.map((m) => m.id) },
+            },
             select: {
               ...BASE_SELECT,
               _count: { select: { characters: true, relationships: true } },
@@ -144,7 +147,7 @@ export async function GET(req: NextRequest) {
             orderBy: { totalChapters: "desc" },
             take: 30,
           });
-    const items = (pool.length > 0 ? pool : fallbackPool).map(({ _count, ...m }) => ({
+    const items = [...pool, ...fallbackPool].slice(0, 20).map(({ _count, ...m }) => ({
       ...m,
       characterCount: _count.characters,
       relationshipCount: _count.relationships,

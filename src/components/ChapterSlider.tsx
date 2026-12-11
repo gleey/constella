@@ -76,10 +76,10 @@ export default function ChapterSlider({
     totalChapters > 1 ? ((shownChapter - 1) / (totalChapters - 1)) * 100 : 0;
 
   const navBtn =
-    "w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-lg flex items-center justify-center bg-white/5 hover:bg-white/10 ring-1 ring-white/10 hover:ring-indigo-500/50 disabled:opacity-40 disabled:pointer-events-none text-slate-300 hover:text-white transition-colors cursor-pointer";
+    "w-10 h-10 sm:w-9 sm:h-9 shrink-0 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/10 ring-1 ring-white/10 hover:ring-amber-400/60 disabled:opacity-40 disabled:pointer-events-none text-slate-300 hover:text-white transition-colors cursor-pointer";
 
   return (
-    <div className="flex items-center gap-2 sm:gap-2.5 w-full sm:w-auto bg-white/[0.04] backdrop-blur-xl ring-1 ring-white/10 rounded-full px-2.5 sm:px-3 py-1.5 shadow-lg shadow-black/30">
+    <div className="flex items-center gap-2 sm:gap-2.5 w-full sm:w-auto bg-white/[0.04] backdrop-blur-xl ring-1 ring-white/10 rounded-full px-3 sm:px-3.5 py-2.5 sm:py-2 shadow-lg shadow-black/30">
       {/* Prev button */}
       <button
         onClick={() => onChange(clamp(currentChapter - 1))}
@@ -94,7 +94,7 @@ export default function ChapterSlider({
       </button>
 
       {/* Slider + counter */}
-      <div className="flex items-center gap-2 sm:gap-2.5 flex-1 min-w-0 sm:flex-none sm:min-w-[240px]">
+      <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 sm:flex-none sm:min-w-[280px] lg:min-w-[340px]">
         <input
           id="chapter-slider"
           type="range"
@@ -107,7 +107,7 @@ export default function ChapterSlider({
           onPointerUp={finishDrag}
           onKeyUp={finishDrag}
           onBlur={finishDrag}
-          className="chapter-range flex-1 cursor-pointer"
+          className="chapter-range flex-1 sm:min-w-[220px] cursor-pointer py-3 -my-3"
           style={{
             background: `linear-gradient(to right, #E8B23A 0%, #F3C55F ${pct}%, #262B31 ${pct}%, #262B31 100%)`,
           }}

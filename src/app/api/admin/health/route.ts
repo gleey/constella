@@ -49,6 +49,20 @@ export async function GET(req: NextRequest) {
     }),
   ]);
 
+  const [range] = await Promise.all([
+    prisma.$queryRaw<Array<Record<string, number>>>`
+      select
+        (select count(*)::int from "Character" c join "Media" m on m.id = c."mediaId"
+           where c."introducedAtChapter" > m."totalChapters") as "debutBeyondTotal",
+        (select count(*)::int from "CharacterDescription" d join "Character" c on c.id = d."characterId"
+           join "Media" m on m.id = c."mediaId" where d."validFrom" > m."totalChapters") as "descriptionsBeyondTotal",
+        (select count(*)::int from "CharacterStatus" s join "Character" c on c.id = s."characterId"
+           join "Media" m on m.id = c."mediaId" where s."validFrom" > m."totalChapters") as "statusesBeyondTotal",
+        (select count(*)::int from "Relationship" r join "Media" m on m.id = r."mediaId"
+           where r."validFrom" > m."totalChapters" or (r."validUntil" is not null and r."validUntil" < r."validFrom")) as "relationshipsInvalidRange"
+    `,
+  ]);
+
   const recentlySynced = await prisma.media.findMany({
     where: { characters: { some: {} } },
     select: { id: true, title: true, createdAt: true, _count: { select: { characters: true } } },
@@ -63,6 +77,7 @@ export async function GET(req: NextRequest) {
     lastAppearanceMissing,
     mediaWithoutCharacters,
     pendingDrafts,
+    ...range,
     invalidTimelineCount,
     invalidTimelines: invalidTimelines.map((c) => ({
       id: c.id,

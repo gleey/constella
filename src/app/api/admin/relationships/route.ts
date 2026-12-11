@@ -79,8 +79,24 @@ export async function POST(req: NextRequest) {
     }
 
     const debutById = new Map(matchingChars.map((c) => [c.id, c.introducedAtChapter]));
-    const from = parseInt(validFrom, 10);
-    const until = validUntil !== null && validUntil !== undefined && validUntil !== "" ? parseInt(validUntil, 10) : null;
+    const earliestStartEarly = Math.max(
+      debutById.get(sourceCharacterId) ?? 1,
+      debutById.get(targetCharacterId) ?? 1,
+    );
+    const parseChapter = (v: unknown): number | null => {
+      if (typeof v === "number") return Number.isInteger(v) ? v : null;
+      if (typeof v === "string" && /^-?\d+$/.test(v.trim())) return parseInt(v.trim(), 10);
+      return null;
+    };
+    const fromRaw =
+      validFrom === undefined || validFrom === null || validFrom === "" ? earliestStartEarly : parseChapter(validFrom);
+    const untilRaw =
+      validUntil === null || validUntil === undefined || validUntil === "" ? null : parseChapter(validUntil);
+    if (fromRaw === null || (validUntil !== null && validUntil !== undefined && validUntil !== "" && untilRaw === null)) {
+      return NextResponse.json({ error: "validFrom/validUntil must be integers" }, { status: 422 });
+    }
+    const from = fromRaw;
+    const until = untilRaw;
 
     try {
       validateTemporalBounds(from, until);

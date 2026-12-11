@@ -47,13 +47,23 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
       nextRelationType = trimmed;
     }
 
-    const from = validFrom !== undefined ? parseInt(validFrom, 10) : existing.validFrom;
-    const until =
+    const parseChapter = (v: unknown): number | null => {
+      if (typeof v === "number") return Number.isInteger(v) ? v : null;
+      if (typeof v === "string" && /^-?\d+$/.test(v.trim())) return parseInt(v.trim(), 10);
+      return null;
+    };
+    const fromParsed = validFrom !== undefined ? parseChapter(validFrom) : existing.validFrom;
+    const untilParsed =
       validUntil !== undefined
         ? validUntil !== null && validUntil !== ""
-          ? parseInt(validUntil, 10)
+          ? parseChapter(validUntil)
           : null
         : existing.validUntil;
+    if (fromParsed === null || (validUntil !== undefined && validUntil !== null && validUntil !== "" && untilParsed === null)) {
+      return NextResponse.json({ error: "validFrom/validUntil must be integers" }, { status: 422 });
+    }
+    const from = fromParsed;
+    const until = untilParsed;
 
     try {
       validateTemporalBounds(from, until);
