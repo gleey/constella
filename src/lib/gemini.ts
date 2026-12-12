@@ -183,6 +183,21 @@ const GEMINI_CHARACTER_SCHEMA = {
   propertyOrdering: ["introducedAtChapter", "descriptions", "statuses", "relationships", "factions"],
 } as const;
 
+// Text form of the schema above for OpenAI-compatible providers. Unlike the
+// Gemini path (responseJsonSchema), json_object mode gives those models no
+// structural constraint, so without this many drift to invented key names
+// ("characterName", "name", nested "phases") that normalization then drops.
+const OUTPUT_SCHEMA_CONTRACT = `
+10. OUTPUT SCHEMA — return exactly this shape with these exact key names (no other keys, no markdown fences):
+{
+  "introducedAtChapter": <number >= 1>,
+  "descriptions": [{ "text": "<string>", "validFrom": <number>, "validUntil": <number|null>, "isSensitive": <boolean> }],
+  "statuses": [{ "status": "Alive|Deceased|Imprisoned|MIA|Unknown", "validFrom": <number>, "validUntil": <number|null>, "isSensitive": <boolean> }],
+  "relationships": [{ "targetName": "<string>", "relationType": "<string>", "validFrom": <number>, "validUntil": <number|null>, "isSensitive": <boolean> }],
+  "factions": [{ "factionName": "<string>", "validFrom": <number>, "validUntil": <number|null>, "isSensitive": <boolean> }]
+}
+Use "targetName" for the related character and "factionName" for the faction — never "characterName" or "name" as those keys. Do NOT nest arrays under a "phases" key; put descriptions, statuses, relationships, and factions in the five top-level keys above. Always include all five top-level keys, even when an array is empty.`;
+
 function asRecord(val: unknown): Record<string, unknown> {
   return val && typeof val === "object" && !Array.isArray(val)
     ? (val as Record<string, unknown>)
@@ -221,7 +236,39 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
   const raw = asRecord(rawInput);
   const introducedAtChapter = parseChapterInt(raw.introducedAtChapter, 1);
 
-  const rawDescriptions = Array.isArray(raw.descriptions) ? raw.descriptions : [];
+  // Some models nest everything under a top-level "phases" array (one entry
+  // per story phase carrying its own descriptions/statuses/relationships/
+  // factions, or the phase record itself being the description/status).
+  // Flatten into the canonical arrays, inheriting phase bounds when a child
+  // omits its own — otherwise those relations/descriptions silently vanish.
+  const rawPhases = (Array.isArray(raw.phases) ? raw.phases : []).map(asRecord);
+  const inheritBounds = (child: unknown, parent: Record<string, unknown>) => {
+    const c = asRecord(child);
+    return { ...c, validFrom: c.validFrom ?? parent.validFrom, validUntil: c.validUntil ?? parent.validUntil };
+  };
+  const phaseChildren = (key: string): unknown[] =>
+    rawPhases.flatMap((phase) =>
+      Array.isArray(phase[key]) ? phase[key].map((c) => inheritBounds(c, phase)) : [],
+    );
+  const phaseDescriptions = rawPhases.flatMap((phase) => {
+    const out: unknown[] = Array.isArray(phase.descriptions)
+      ? phase.descriptions.map((c) => inheritBounds(c, phase))
+      : [];
+    if (String(phase.text || phase.description || phase.content || "").trim()) out.push(phase);
+    return out;
+  });
+  const phaseStatuses = rawPhases.flatMap((phase) => {
+    const out: unknown[] = Array.isArray(phase.statuses)
+      ? phase.statuses.map((c) => inheritBounds(c, phase))
+      : [];
+    if (phase.status) out.push(phase);
+    return out;
+  });
+
+  const rawDescriptions = [
+    ...(Array.isArray(raw.descriptions) ? raw.descriptions : []),
+    ...phaseDescriptions,
+  ];
   const descriptions = rawDescriptions.map((item: unknown, idx: number) => {
     const d = asRecord(item);
     const text = String(d.text || d.description || d.content || `Character arc ${idx + 1}`).trim();
@@ -251,7 +298,10 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
     });
   }
 
-  const rawStatuses = Array.isArray(raw.statuses) ? raw.statuses : [];
+  const rawStatuses = [
+    ...(Array.isArray(raw.statuses) ? raw.statuses : []),
+    ...phaseStatuses,
+  ];
   const statuses = rawStatuses.map((item: unknown) => {
     const s = asRecord(item);
     let status = String(s.status || "Alive").trim();
@@ -280,11 +330,14 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
     });
   }
 
-  const rawRelationships = Array.isArray(raw.relationships) ? raw.relationships : [];
+  const rawRelationships = [
+    ...(Array.isArray(raw.relationships) ? raw.relationships : []),
+    ...phaseChildren("relationships"),
+  ];
   const relationships = rawRelationships
     .map((item: unknown) => {
       const r = asRecord(item);
-      const targetName = String(r.targetName || r.name || r.character || r.relatedCharacter || "").trim();
+      const targetName = String(r.targetName || r.characterName || r.name || r.character || r.relatedCharacter || "").trim();
       let relationType = String(r.relationType || r.type || r.relation || "Ally").trim();
       if (/^(?:mysterious|unrevealed)$/i.test(relationType)) relationType = "Unknown";
       if (relationType.toLowerCase() === "connected" || relationType.toLowerCase() === "related") {
@@ -305,7 +358,10 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
     })
     .filter((r) => r.targetName.length > 0);
 
-  const rawFactions = Array.isArray(raw.factions) ? raw.factions : [];
+  const rawFactions = [
+    ...(Array.isArray(raw.factions) ? raw.factions : []),
+    ...phaseChildren("factions"),
+  ];
   const factions = rawFactions
     .map((item: unknown) => {
       const f = asRecord(item);
@@ -453,7 +509,7 @@ export async function parseWithOpenAICompatible(
           body: JSON.stringify({
             model,
             messages: [
-              { role: "system", content: SYSTEM_INSTRUCTION },
+              { role: "system", content: SYSTEM_INSTRUCTION + OUTPUT_SCHEMA_CONTRACT },
               { role: "user", content: prompt },
             ],
             response_format: { type: "json_object" },
