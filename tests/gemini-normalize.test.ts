@@ -147,7 +147,8 @@ async function main() {
   assert.equal(canonical.relationships.length, 1);
 
   const empty = normalizeGeminiOutput({}, 100);
-  assert.equal(empty.descriptions.length, 1);
+  // No fabricated stub: empty stays empty (was "Debuted in the series.").
+  assert.equal(empty.descriptions.length, 0);
   assert.equal(empty.relationships.length, 0);
 
   const junk = normalizeGeminiOutput({ phases: "nope", relationships: [null, "x", 3] }, 100);

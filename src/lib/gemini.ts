@@ -269,9 +269,10 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
     ...(Array.isArray(raw.descriptions) ? raw.descriptions : []),
     ...phaseDescriptions,
   ];
-  const descriptions = rawDescriptions.map((item: unknown, idx: number) => {
-    const d = asRecord(item);
-    const text = String(d.text || d.description || d.content || `Character arc ${idx + 1}`).trim();
+  const descriptions = rawDescriptions
+    .map((item: unknown) => {
+      const d = asRecord(item);
+      const text = String(d.text || d.description || d.content || "").trim();
     const validFrom = parseChapterInt(d.validFrom, introducedAtChapter);
     let validUntil = parseChapterIntOrNull(d.validUntil);
     if (validUntil !== null && validUntil <= validFrom) {
@@ -286,17 +287,13 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
       validUntil,
       isSensitive: typeof d.isSensitive === "boolean" ? d.isSensitive : validFrom > introducedAtChapter + 20,
     };
-  });
+    })
+    // Items without text are dropped, never fabricated ("Character arc N"
+    // and the old "Debuted in the series." stub polluted 87 rows).
+    .filter((d) => d.text.length > 0);
 
-  // Ensure at least one description exists
-  if (descriptions.length === 0) {
-    descriptions.push({
-      text: "Debuted in the series.",
-      validFrom: introducedAtChapter,
-      validUntil: null,
-      isSensitive: false,
-    });
-  }
+  // No description fabrication: an extraction with no usable text stays
+  // description-less (consumers guard length > 0) and --resume retries it.
 
   const rawStatuses = [
     ...(Array.isArray(raw.statuses) ? raw.statuses : []),

@@ -12,26 +12,36 @@ import path from "node:path";
 const FANDOM_CACHE_TTL = 12 * 60 * 60 * 1000; // 12 hours
 
 /**
- * Parse wiki target that may be either a standalone subdomain ("solo-leveling")
- * or a multi-series hub target ("webtoon#PIGPEN", "vsbattles#God_of_Blackfield").
+ * Parse wiki target that may be either a standalone subdomain ("solo-leveling"),
+ * a multi-series hub target ("webtoon#PIGPEN", "vsbattles#God_of_Blackfield"),
+ * or a full MediaWiki host ("wiki.example.org#Page") — plan Fase 7. A trailing
+ * ".fandom.com" is stripped so stored wikiHost values keep subdomain semantics;
+ * any other dotted host is returned whole in `subdomain` and apiUrl() routes
+ * it through apiUrlForHost.
  */
 export function parseWikiTarget(target: string): { subdomain: string; pageTitle?: string } {
   if (!target) return { subdomain: "" };
   const [subdomain, ...rest] = target.split("#");
   const pageTitle = rest.length > 0 ? rest.join("#").trim() : undefined;
+  const raw = (subdomain || "").trim();
+  const FANDOM_SUFFIX = ".fandom.com";
+  const clean = raw.toLowerCase().endsWith(FANDOM_SUFFIX)
+    ? raw.slice(0, raw.length - FANDOM_SUFFIX.length)
+    : raw;
   return {
-    subdomain: (subdomain || "").trim(),
+    subdomain: clean,
     pageTitle: pageTitle || undefined,
   };
 }
 
 /**
- * Validate a wiki target (`subdomain` or `subdomain#Page_Title`) so it can never
- * inject arbitrary hostnames, ports, paths, or credentials into the Fandom URL.
+ * Validate a wiki target (`subdomain`, `host`, optionally `#Page_Title`) so it
+ * can never inject arbitrary hostnames, ports, paths, or credentials into the
+ * wiki API URL.
  */
 export function isValidWikiTarget(target: string): boolean {
   const { subdomain } = parseWikiTarget(target);
-  return /^[a-z0-9-]+$/i.test(subdomain);
+  return /^[a-z0-9-]+$/i.test(subdomain) || /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(subdomain);
 }
 
 /**
@@ -50,11 +60,17 @@ export function apiUrlForHost(host: string): string {
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(clean)) {
     throw new Error(`Invalid wiki host: "${host}"`);
   }
-  return `https://${clean}${FANDOM_API_PATH}`;
+  // ponytail: Wikipedia serves its API under /w/api.php, Fandom/Miraheze at
+  // the root. Add a per-host path map here if another generic wiki needs it.
+  const apiPath = /(^|\.)wikipedia\.org$/.test(clean) ? "/w/api.php" : FANDOM_API_PATH;
+  return `https://${clean}${apiPath}`;
 }
 
-function apiUrl(wikiSubdomain: string): string {
+export function apiUrl(wikiSubdomain: string): string {
   const { subdomain } = parseWikiTarget(wikiSubdomain);
+  // Generic MediaWiki host (Fase 7): dotted value that survived the
+  // .fandom.com strip in parseWikiTarget is a full hostname.
+  if (subdomain.includes(".")) return apiUrlForHost(subdomain);
   if (!/^[a-z0-9-]+$/i.test(subdomain)) {
     throw new Error(`Invalid Fandom wiki subdomain: "${subdomain}"`);
   }
@@ -195,7 +211,7 @@ export async function probeHubWikis(
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 2500);
-      const url = `https://${hub}.fandom.com/api.php?action=opensearch&search=${encodeURIComponent(t)}&limit=5&format=json`;
+      const url = `${apiUrl(hub)}?action=opensearch&search=${encodeURIComponent(t)}&limit=5&format=json`;
       const res = await fetch(url, {
         headers: { "User-Agent": "SpoilerFreeMap/1.0" },
         signal: controller.signal,
@@ -955,7 +971,7 @@ export async function discoverWikiViaUnifiedSearch(
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 4000);
       const res = await fetch(
-        `https://${candidate.subdomain}.fandom.com/api.php?action=query&meta=siteinfo&siprop=general|statistics&format=json`,
+        `${apiUrl(candidate.subdomain)}?action=query&meta=siteinfo&siprop=general|statistics&format=json`,
         { headers: { "User-Agent": "SpoilerFreeMap/1.0" }, signal: controller.signal },
       );
       clearTimeout(timeoutId);
@@ -1327,7 +1343,7 @@ export async function resolveFandomWikiSubdomain(
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(`https://${cand}.fandom.com/api.php?action=query&meta=siteinfo&siprop=general|statistics&format=json`, {
+      const res = await fetch(`${apiUrl(cand)}?action=query&meta=siteinfo&siprop=general|statistics&format=json`, {
         headers: { "User-Agent": "SpoilerFreeMap/1.0" },
         signal: controller.signal,
       });
