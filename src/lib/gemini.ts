@@ -337,7 +337,14 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
   const relationships = rawRelationships
     .map((item: unknown) => {
       const r = asRecord(item);
-      const targetName = String(r.targetName || r.characterName || r.name || r.character || r.relatedCharacter || "").trim();
+      // "target" is emitted by some models as a plain string, others as a
+      // nested { name } object — both previously fell into the empty-name
+      // filter and cost every relationship.
+      const rawTarget = r.targetName || r.characterName || r.target || r.name || r.character || r.relatedCharacter || "";
+      const targetRecord = rawTarget && typeof rawTarget === "object" ? asRecord(rawTarget) : null;
+      const targetName = String(
+        targetRecord ? targetRecord.targetName || targetRecord.characterName || targetRecord.name || "" : rawTarget,
+      ).trim();
       let relationType = String(r.relationType || r.type || r.relation || "Ally").trim();
       if (/^(?:mysterious|unrevealed)$/i.test(relationType)) relationType = "Unknown";
       if (relationType.toLowerCase() === "connected" || relationType.toLowerCase() === "related") {
@@ -538,9 +545,23 @@ export async function parseWithOpenAICompatible(
         break; // next model
       }
       const data = await response.json();
-      const content = data.choices?.[0]?.message?.content || "{}";
+      const rawContent = data.choices?.[0]?.message?.content;
+      const content = typeof rawContent === "string" ? rawContent.trim() : "";
+      if (!content) {
+        // Empty completion (observed on free reasoning models: finish_reason
+        // "stop" with 0 completion tokens). Falling back to "{}" would
+        // normalize into a fabricated stub description/status persisted as
+        // real lore — fail over to the next model instead.
+        console.warn(`[${label}] Model ${model} mengembalikan content kosong untuk ${characterName}. Lanjut ke model berikutnya...`);
+        lastErr = new Error(`${label} returned empty content on ${model}`);
+        break;
+      }
       let parsed: unknown;
-      try { parsed = JSON.parse(content); } catch { parsed = {}; }
+      try { parsed = JSON.parse(content); } catch (err) {
+        console.warn(`[${label}] Model ${model} mengembalikan JSON tidak valid untuk ${characterName}: ${errMsg(err)}`);
+        lastErr = err;
+        break;
+      }
       const normalized = normalizeGeminiOutput(parsed, totalChapters);
       console.log(`[${label}] Berhasil: ${characterName} (${normalized.descriptions.length} desc phases, ${normalized.relationships.length} relations)`);
       return normalized;

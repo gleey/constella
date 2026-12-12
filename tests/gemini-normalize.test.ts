@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { normalizeGeminiOutput } from "../src/lib/gemini";
+import { normalizeGeminiOutput, parseWithOpenAICompatible } from "../src/lib/gemini";
+import { DEFAULT_EXTRACTION_SETTINGS } from "../src/lib/ai-config";
 
 async function main() {
   // Alias rescue: models that emit "characterName" instead of "targetName"
@@ -18,6 +19,80 @@ async function main() {
     aliased.relationships.map((r) => r.targetName),
     ["Yoo Jinho", "Jinah Sung"],
   );
+
+  // "target" alias: plain string and nested { name } object forms.
+  const targetAliased = normalizeGeminiOutput(
+    {
+      relationships: [
+        { target: "Go Gunhee", relationType: "Ally", validFrom: 2 },
+        { target: { name: "Woo Jinchul" }, relationType: "Superior", validFrom: 4 },
+        { target: { characterName: "Park Heejin" }, relationType: "Ally" },
+        { target: { bogus: true }, relationType: "Ally" },
+      ],
+    },
+    100,
+  );
+  assert.deepEqual(
+    targetAliased.relationships.map((r) => r.targetName),
+    ["Go Gunhee", "Woo Jinchul", "Park Heejin"],
+  );
+
+  // Empty OpenAI-compatible completions must fail over to the next model,
+  // never normalize into the fabricated stub description.
+  const realFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls++;
+    const empty = fetchCalls !== 2;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: empty
+                ? ""
+                : JSON.stringify({
+                    introducedAtChapter: 1,
+                    relationships: [{ target: "Beru", relationType: "Subordinate", validFrom: 80 }],
+                  }),
+            },
+          },
+        ],
+      }),
+    } as unknown as Response;
+  }) as typeof fetch;
+  try {
+    const rescued = await parseWithOpenAICompatible(
+      "https://example.invalid/v1",
+      "test-key",
+      ["empty-model", "good-model"],
+      "Sung Jinwoo",
+      "prompt",
+      179,
+      "Test",
+      DEFAULT_EXTRACTION_SETTINGS,
+    );
+    assert.equal(fetchCalls, 2, "empty content must not retry the same model");
+    assert.deepEqual(rescued.relationships.map((r) => r.targetName), ["Beru"]);
+
+    await assert.rejects(
+      parseWithOpenAICompatible(
+        "https://example.invalid/v1",
+        "test-key",
+        ["empty-model"],
+        "Sung Jinwoo",
+        "prompt",
+        179,
+        "Test",
+        DEFAULT_EXTRACTION_SETTINGS,
+      ),
+      /gagal/,
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 
   // Nested phases flattened: phase-as-description/status, child arrays with
   // inherited bounds, own bounds win over inherited ones.
