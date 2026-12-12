@@ -58,11 +58,6 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/status" className="hover:text-indigo-300 transition-colors">
-                  Catalog & Lore Status
-                </Link>
-              </li>
-              <li>
                 <Link href="/credits" className="hover:text-indigo-300 transition-colors">
                   Credits
                 </Link>

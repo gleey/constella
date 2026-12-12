@@ -1205,6 +1205,16 @@ export default function AdminPage() {
               </svg>
               Support Tickets
             </Link>
+            <Link
+              href={`${adminBasePath()}/status`}
+              className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium text-slate-400 hover:bg-white/5 hover:text-slate-200 transition-colors"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 3v18h18" />
+                <path d="M7 15l4-6 4 3 5-8" />
+              </svg>
+              Coverage Status
+            </Link>
           </div>
         </div>
       </header>

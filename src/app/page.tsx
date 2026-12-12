@@ -291,7 +291,6 @@ export default function HomePage() {
   const [mediaList, setMediaList] = useState<MediaItem[]>([]);
   const [featuredMedia, setFeaturedMedia] = useState<MediaItem[]>([]);
   const [totalFiltered, setTotalFiltered] = useState<number>(0);
-  const [totalAll, setTotalAll] = useState<number>(0);
   const [popularGenres, setPopularGenres] = useState<string[]>([
     "Action",
     "Fantasy",
@@ -312,8 +311,9 @@ export default function HomePage() {
   const [selectedType, setSelectedType] = useState<string>("ALL");
   const [selectedRating, setSelectedRating] = useState<string>("SAFE");
   const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
-  const [selectedTier, setSelectedTier] = useState<string>("TIER3");
   const [loading, setLoading] = useState(true);
+  // ponytail: public catalog is Tier-3-only (graph-ready series); no tier
+  // filter UI. Tier 1/2 series stay reachable via direct URL / admin status.
   const [loadingMore, setLoadingMore] = useState(false);
   const carouselRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -459,7 +459,7 @@ export default function HomePage() {
           type: selectedType,
           rating: selectedRating,
           status: selectedStatus,
-          tier: selectedTier,
+          tier: "TIER3",
         });
         if (debouncedSearch) params.set("q", debouncedSearch);
 
@@ -470,7 +470,6 @@ export default function HomePage() {
           const data = await res.json();
           setMediaList(Array.isArray(data.items) ? data.items : []);
           setTotalFiltered(typeof data.total === "number" ? data.total : 0);
-          if (typeof data.totalAll === "number") setTotalAll(data.totalAll);
           if (Array.isArray(data.popularGenres) && data.popularGenres.length > 0) {
             setPopularGenres(data.popularGenres);
           }
@@ -487,7 +486,7 @@ export default function HomePage() {
     }
     loadFirstPage();
     return () => controller.abort();
-  }, [debouncedSearch, selectedType, selectedRating, selectedStatus, selectedTier]);
+  }, [debouncedSearch, selectedType, selectedRating, selectedStatus]);
 
   const handleLoadMore = async () => {
     if (loadingMore || mediaList.length >= totalFiltered) return;
@@ -500,7 +499,7 @@ export default function HomePage() {
         type: selectedType,
         rating: selectedRating,
         status: selectedStatus,
-        tier: selectedTier,
+        tier: "TIER3",
       });
       if (debouncedSearch) params.set("q", debouncedSearch);
 
@@ -521,7 +520,7 @@ export default function HomePage() {
     }
   };
 
-  // Search autocomplete across ALL tiers so users can still locate any title
+  // Search autocomplete — Tier 3 only, matching the public catalog scope
   useEffect(() => {
     if (!debouncedSearch) return;
     const controller = new AbortController();
@@ -530,6 +529,7 @@ export default function HomePage() {
       limit: "6",
       offset: "0",
       rating: selectedRating,
+      tier: "TIER3",
       q: debouncedSearch,
     });
     fetch(`/api/media?${params.toString()}`, { signal: controller.signal })
@@ -793,7 +793,7 @@ export default function HomePage() {
               <span className="px-3 py-1 rounded-full text-xs font-mono font-semibold bg-white/5 border border-white/10 text-slate-300">
                 {mediaList.length < totalFiltered
                   ? `${mediaList.length} of ${totalFiltered} series`
-                  : `${totalFiltered} / ${totalAll || totalFiltered} Series`}
+                  : `${totalFiltered} Series`}
               </span>
             </div>
           </div>
@@ -904,19 +904,6 @@ export default function HomePage() {
                                   <span className="text-[10px] text-slate-400 font-mono">
                                     {m.totalChapters} Chapters
                                   </span>
-                                  {(m.relationshipCount ?? 0) > 0 ? (
-                                    <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30">
-                                      Graph Ready
-                                    </span>
-                                  ) : (m.characterCount ?? 0) > 0 ? (
-                                    <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30">
-                                      Cast Only
-                                    </span>
-                                  ) : (
-                                    <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-500/15 text-slate-400 ring-1 ring-white/10">
-                                      Metadata
-                                    </span>
-                                  )}
                                 </div>
                                 <h4 className="text-xs sm:text-sm font-bold text-white group-hover:text-indigo-300 transition-colors truncate">
                                   {m.title}
@@ -1075,42 +1062,18 @@ export default function HomePage() {
                     : "text-emerald-400/70"
                 }
               />
-              {/* Tier / Graph Ready filter dropdown */}
-              <FilterDropdown
-                value={selectedTier}
-                onChange={setSelectedTier}
-                ariaLabel="Filter Graph Readiness"
-                icon={SparklesIcon}
-                options={[
-                  { value: "TIER3", label: "Graph Ready" },
-                  { value: "ALL", label: "All Series" },
-                  { value: "TIER2", label: "Cast Only" },
-                  { value: "TIER1", label: "Metadata Only" },
-                ]}
-                activeClass={
-                  selectedTier === "ALL"
-                    ? "bg-indigo-500/15 text-indigo-200 ring-1 ring-indigo-500/40"
-                    : "bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40"
-                }
-                inactiveClass="bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                iconActiveClass={selectedTier === "ALL" ? "text-indigo-400" : "text-amber-400"}
-                iconInactiveClass="text-emerald-400"
-                chevronClass={selectedTier === "ALL" ? "text-indigo-400/70" : "text-emerald-400/70"}
-              />
             </div>
 
             {/* Reset filters if any active */}
             {(selectedType !== "ALL" ||
               selectedStatus !== "ALL" ||
               selectedRating !== "SAFE" ||
-              selectedTier !== "TIER3" ||
               search) && (
               <button
                 onClick={() => {
                   setSelectedType("ALL");
                   setSelectedStatus("ALL");
                   setSelectedRating("SAFE");
-                  setSelectedTier("TIER3");
                   setSearch("");
                 }}
                 className="text-xs text-indigo-400 hover:text-indigo-300 font-medium px-2.5 py-1.5 rounded-lg transition hover:bg-white/5 cursor-pointer ml-auto flex items-center gap-1.5"
@@ -1143,7 +1106,6 @@ export default function HomePage() {
                 setSelectedType("ALL");
                 setSelectedRating("SAFE");
                 setSelectedStatus("ALL");
-                setSelectedTier("TIER3");
               }}
               className="px-5 py-2.5 rounded-full bg-indigo-500/15 text-[#a5b4fc] text-xs font-semibold ring-1 ring-indigo-500/40 hover:bg-indigo-500/25 transition cursor-pointer"
             >

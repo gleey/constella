@@ -86,7 +86,7 @@ export default async function StatusPage() {
     <div className="min-h-screen bg-[#0A0B0D] aurora text-slate-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
         <Link
-          href="/"
+          href="/admin"
           className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-slate-200 transition-colors"
         >
           <svg
@@ -99,7 +99,7 @@ export default async function StatusPage() {
           >
             <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
           </svg>
-          Back to home
+          Back to admin
         </Link>
 
         <div className="mt-8 flex items-center gap-2.5">
