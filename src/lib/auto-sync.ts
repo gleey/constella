@@ -169,6 +169,8 @@ export async function syncPopularMedia(limit = 12): Promise<{ count: number; med
             detail.synonyms || [],
             detail.countryOfOrigin === "KR" ? "MANHWA" : "MANGA",
             40,
+            // Bangumi per-media opt-in (plan 3.1): candidates empty here.
+            { sources: ["bangumi"] },
           );
           for (const rc of altRoster) {
             characterCandidates.push({

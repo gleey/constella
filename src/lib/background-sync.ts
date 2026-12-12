@@ -35,6 +35,7 @@ import { validateTemporalBounds } from "./temporal";
 import { lastAppearanceAfterDebut } from "./character-timeline";
 import { resolveTotalChapters } from "./chapter-count";
 import { acquireSyncLock, SYNC_LOCKS } from "./sync-lock";
+import { recordProvenance, type ProvenanceSource } from "./provenance";
 import { isBrokenImageUrl } from "./auto-sync";
 import { GoogleGenAI } from "@google/genai";
 
@@ -305,6 +306,16 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
       );
       if (wikiSubdomain) {
         addLog(`Fandom wiki: "${wikiSubdomain}" untuk ${anilistDetail.title}`);
+        // Persist resolved host (plan 1.2) so audits need no cache file.
+        // Only where null; hub targets keep the `sub#Page` form so audits
+        // can still tell dedicated from hub without the cache file.
+        await prisma.media.updateMany({
+          where: { id: media.id, wikiHost: null },
+          data: {
+            wikiHost: `${wikiSubdomain.trim()}.fandom.com`,
+            wikiLicense: "CC-BY-SA-3.0",
+          },
+        });
       }
 
       // Full-refresh roster sync: every catalog run rebuilds this series'
@@ -328,12 +339,14 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
         aliases: string[];
         imageUrl: string;
         role?: string;
+        provSource?: ProvenanceSource;
       }> = [];
 
       if (anilistDetail.characters && anilistDetail.characters.length > 0) {
         charactersToSync = anilistDetail.characters.map((c) => ({
           ...c,
           aliases: [...(c.aliases || [])],
+          provSource: "anilist" as ProvenanceSource,
         }));
       }
 
@@ -363,6 +376,7 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
                 aliases: [],
                 imageUrl: fc.imageUrl,
                 role: charactersToSync.length === 0 ? "MAIN" : "SUPPORTING",
+                provSource: "fandom",
               });
             }
           }
@@ -390,6 +404,7 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
                 aliases: rc.aliases,
                 imageUrl: rc.imageUrl,
                 role: charactersToSync.length === 0 ? "MAIN" : "SUPPORTING",
+                provSource: rc.source as ProvenanceSource,
               });
             }
           }
@@ -430,6 +445,7 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
 
       // Resolve missing portraits + debut chapters in parallel BEFORE the DB loop.
       const resolvedImages: (string | null)[] = new Array(charactersToSync.length).fill(null);
+      const resolvedImageSources: (ProvenanceSource | null)[] = new Array(charactersToSync.length).fill(null);
       const resolvedDebuts: (number | null)[] = new Array(charactersToSync.length).fill(null);
       const resolvedLastAppearances: (number | null)[] = new Array(charactersToSync.length).fill(null);
       const existingByCandIdx = charactersToSync.map((c) => {
@@ -456,7 +472,10 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
             batch.map((c) => fetchCharacterTimeline(wikiSubdomain, c.name, c.aliases)),
           );
           imgResults.forEach((r, j) => {
-            if (r.status === "fulfilled" && r.value) resolvedImages[i + j] = r.value;
+            if (r.status === "fulfilled" && r.value) {
+              resolvedImages[i + j] = r.value;
+              resolvedImageSources[i + j] = "fandom";
+            }
           });
           timelineResults.forEach((r, j) => {
             if (r.status === "fulfilled" && r.value && typeof r.value === "object") {
@@ -492,6 +511,7 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
             const hit = resolveCharacterName(charactersToSync[i].name, altPool);
             if (hit !== null && altRoster[Number(hit)].imageUrl) {
               resolvedImages[i] = altRoster[Number(hit)].imageUrl;
+              resolvedImageSources[i] = altRoster[Number(hit)].source as ProvenanceSource;
             }
           }
         } catch {
@@ -536,8 +556,9 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
               : existing.lastAppearanceChapter;
           const nextLastAppearance = lastAppearanceAfterDebut(nextIntro, candidateLast);
           const nextProto = primaryMainName !== null ? isPrimaryMain : existing.isProtagonist;
+          const imageChanged = nextImage !== existing.imageUrl;
           if (
-            nextImage !== existing.imageUrl ||
+            imageChanged ||
             nextAliases.length !== existing.aliases.length ||
             nextIntro !== existing.introducedAtChapter ||
             nextLastAppearance !== existing.lastAppearanceChapter ||
@@ -561,6 +582,22 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
             existing.lastAppearanceChapter = nextLastAppearance;
             existing.debutKnown = nextDebutKnown;
             existing.isProtagonist = nextProto;
+            // Provenance (plan 1.1): only when this sync actually changed the row.
+            const provSrc = c.provSource ?? "anilist";
+            await recordProvenance(existing.id, provSrc, "roster");
+            if (imageChanged && nextImage) {
+              const imgSrc =
+                isBrokenImageUrl(c.imageUrl) && resolvedImages[idx]
+                  ? resolvedImageSources[idx] ?? provSrc
+                  : provSrc;
+              await recordProvenance(existing.id, imgSrc, "image");
+            }
+            if (verifiedDebut !== null) {
+              await recordProvenance(existing.id, "fandom", "debut");
+            }
+            if (resolvedLastAppearances[idx] !== null) {
+              await recordProvenance(existing.id, "fandom", "lastAppearance");
+            }
           }
         } else {
           const created = await prisma.character.create({
@@ -588,6 +625,22 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
             debutKnown: created.debutKnown,
             isProtagonist: created.isProtagonist,
           });
+          // Provenance (plan 1.1): roster/image/chapter source for the new row.
+          const provSrc = c.provSource ?? "anilist";
+          await recordProvenance(created.id, provSrc, "roster");
+          if (finalImage) {
+            const imgSrc =
+              isBrokenImageUrl(c.imageUrl) && resolvedImages[idx]
+                ? resolvedImageSources[idx] ?? provSrc
+                : provSrc;
+            await recordProvenance(created.id, imgSrc, "image");
+          }
+          if (verifiedDebut !== null) {
+            await recordProvenance(created.id, "fandom", "debut");
+          }
+          if (resolvedLastAppearances[idx] !== null) {
+            await recordProvenance(created.id, "fandom", "lastAppearance");
+          }
         }
       }
 
@@ -866,6 +919,15 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
 
       // Resolve Fandom wiki
       const wikiSubdomain = await resolveFandomWikiSubdomain(media.title, await getAltSynonyms());
+      if (wikiSubdomain) {
+        await prisma.media.updateMany({
+          where: { id: media.id, wikiHost: null },
+          data: {
+            wikiHost: `${wikiSubdomain.trim()}.fandom.com`,
+            wikiLicense: "CC-BY-SA-3.0",
+          },
+        });
+      }
 
       const dbCharacters = await prisma.character.findMany({ where: { mediaId: media.id } });
       const allNamesList = dbCharacters.map((c) => c.name);
@@ -955,6 +1017,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
         dbChar: { id: string; name: string },
         parsed: GeminiParsedCharacter,
         rawWikitext: string | null,
+        source: ProvenanceSource,
       ): Promise<void> => {
         const { unresolvedNames } = resolveNames(parsed, dbCharacters, factionRows);
         const status = unresolvedNames.length > 0 ? "UNRESOLVED" : "PENDING";
@@ -970,7 +1033,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
           addLog(`${dbChar.name}: draft sudah APPROVED — dilewati.`);
           return;
         }
-        const data = { rawWikitext, parsedJson: parsed as object, status, unresolvedNames };
+        const data = { rawWikitext, parsedJson: parsed as object, status, unresolvedNames, source };
         if (existing) {
           await prisma.draftIngestion.update({ where: { id: existing.id }, data });
         } else {
@@ -1009,6 +1072,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
               if (liveImg) {
                 await prisma.character.update({ where: { id: dbChar.id }, data: { imageUrl: liveImg } });
                 dbChar.imageUrl = liveImg;
+                await recordProvenance(dbChar.id, "fandom", "image");
               }
             } catch {}
           }
@@ -1042,6 +1106,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
           // Used when there is no Fandom wiki, or the wiki has no page for this
           // character. Keeping the same parser means temporal chapter-bounding is
           // enforced identically regardless of where the prose came from.
+          let altSourceName: ProvenanceSource | null = null;
           if (!parsed) {
             try {
               const alt = await fetchAltCharacterText(
@@ -1051,6 +1116,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
                 media.type === "MANHWA" ? "MANHWA" : "MANGA",
               );
               if (alt && alt.text.length >= 200) {
+                altSourceName = alt.source as ProvenanceSource;
                 addLog(`[Lore Sync] ${dbChar.name}: memakai sumber alternatif (${alt.attribution}).`);
                 const cleaned = cleanWikitextForLLM(alt.text, (await getExtractionSettings()).promptChars);
                 parsed = await parseCharacterWikitext(
@@ -1073,6 +1139,9 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
               addLog(`Sintesis lore dilewati untuk ${dbChar.name}: ${e instanceof Error ? e.message : String(e)}`);
             }
           }
+
+          // Provenance source for everything this character parse produces (plan 1.3).
+          const loreSource: ProvenanceSource = parsedFromWiki ? "fandom" : altSourceName ?? "synthesis";
 
           const sourcedDebut = wikiRes ? parseDebutFromWikitext(wikiRes.wikitext) : null;
           const verifiedDebut = sourcedDebut !== null && sourcedDebut <= media.totalChapters ? sourcedDebut : null;
@@ -1120,6 +1189,11 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
                 relationsToWrite.length > 0
                   ? await withRelLock(() => saveRelationships(dbChar.id, relationsToWrite, introduced))
                   : 0;
+              if (relWritten > 0) {
+                const relSource: ProvenanceSource =
+                  (parsed.relationships?.length ?? 0) > 0 ? loreSource : "fandom";
+                await recordProvenance(dbChar.id, relSource, "relationship");
+              }
 
               const draftParsed: GeminiParsedCharacter = { ...parsed, relationships: [] };
               const hasOtherLore =
@@ -1127,7 +1201,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
                 (draftParsed.statuses?.length ?? 0) > 0 ||
                 (draftParsed.factions?.length ?? 0) > 0;
               if (hasOtherLore) {
-                await upsertLoreDraft(dbChar, draftParsed, wikiRes?.wikitext ?? null);
+                await upsertLoreDraft(dbChar, draftParsed, wikiRes?.wikitext ?? null, loreSource);
               }
               addLog(
                 `${dbChar.name}: ${relWritten} relasi auto-approve (langsung live)${
@@ -1162,9 +1236,18 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
                     : {}),
                 },
               });
+              if (verifiedDebut !== null) {
+                await recordProvenance(dbChar.id, "fandom", "debut");
+              }
+              if (verifiedLast !== null) {
+                await recordProvenance(dbChar.id, "fandom", "lastAppearance");
+              }
             }
             if (infoboxRelations.length > 0) {
               const written = await withRelLock(() => saveRelationships(dbChar.id, infoboxRelations, dbChar.introducedAtChapter));
+              if (written > 0) {
+                await recordProvenance(dbChar.id, "fandom", "relationship");
+              }
               addLog(`${dbChar.name}: ${written} relasi infobox (tanpa parse LLM).`);
             }
             return;
@@ -1186,9 +1269,16 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
                 : {}),
             },
           });
+          if (verifiedDebut !== null || parsedFromWiki) {
+            await recordProvenance(dbChar.id, "fandom", "debut");
+          }
+          if (verifiedLast !== null) {
+            await recordProvenance(dbChar.id, "fandom", "lastAppearance");
+          }
 
           // Save Descriptions
           if (parsed.descriptions && parsed.descriptions.length > 0) {
+            let descWritten = 0;
             await prisma.characterDescription.deleteMany({ where: { characterId: dbChar.id } });
             for (const d of parsed.descriptions) {
               const vFrom = Math.max(1, d.validFrom || introduced);
@@ -1213,12 +1303,17 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
                     isSensitive: Boolean(d.isSensitive),
                   },
                 });
+                descWritten++;
               } catch {}
+            }
+            if (descWritten > 0) {
+              await recordProvenance(dbChar.id, loreSource, "description");
             }
           }
 
           // Save Statuses
           if (parsed.statuses && parsed.statuses.length > 0) {
+            let statusWritten = 0;
             await prisma.characterStatus.deleteMany({ where: { characterId: dbChar.id } });
             for (const s of parsed.statuses) {
               const vFrom = Math.max(1, s.validFrom || introduced);
@@ -1234,7 +1329,11 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
                     isSensitive: Boolean(s.isSensitive),
                   },
                 });
+                statusWritten++;
               } catch {}
+            }
+            if (statusWritten > 0) {
+              await recordProvenance(dbChar.id, loreSource, "status");
             }
           }
 
@@ -1247,6 +1346,11 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
               : infoboxRelations.map((r) => ({ ...r, isSensitive: false }));
           if (relationsToSave.length > 0) {
             const written = await withRelLock(() => saveRelationships(dbChar.id, relationsToSave, introduced));
+            if (written > 0) {
+              const relSource: ProvenanceSource =
+                (parsed.relationships?.length ?? 0) > 0 ? loreSource : "fandom";
+              await recordProvenance(dbChar.id, relSource, "relationship");
+            }
             if (written > 0 && infoboxRelations.length > 0) {
               addLog(`${dbChar.name}: ${written} relasi infobox (${infoboxRelations.map((r) => r.relationType).filter((t, i, a) => a.indexOf(t) === i).join(", ")}).`);
             }

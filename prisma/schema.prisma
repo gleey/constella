@@ -122,6 +122,7 @@ model DraftIngestion {
   id              String    @id @default(uuid())
   mediaId         String
   characterName   String
+  source          String?                         // provenance source that produced this parse (fandom | wikipedia | kitsu | synthesis)
   rawWikitext     String?
   parsedJson      Json      // Gemini output, includes isSensitive per item
   status          String    @default("PENDING") // PENDING | UNRESOLVED | APPROVED | REJECTED

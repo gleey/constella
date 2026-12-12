@@ -419,6 +419,7 @@ async function parseWithGoogleGenAI(
       try {
         console.log(`[${label}] Ekstraksi untuk ${characterName} dengan ${model} (attempt ${attempt})...`);
         const timeoutMs = settings.geminiTimeoutSec * 1000;
+        noteLlmAttempt();
         const genPromise = ai.models.generateContent({
           model,
           contents: userPrompt,
@@ -507,6 +508,7 @@ export async function parseWithOpenAICompatible(
     for (let attempt = 1; attempt <= 3; attempt++) {
       let response: Response;
       try {
+        noteLlmAttempt();
         response = await fetch(url, {
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -568,6 +570,34 @@ export async function parseWithOpenAICompatible(
     }
   }
   throw new Error(`Semua model ${label} gagal untuk ${characterName}. Error terakhir: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
+}
+
+/**
+ * Global LLM request counter (plan 2.1): one "call" in enrich-all can fan
+ * out to many provider/model attempts. Incremented before every real
+ * request; an optional absolute limit makes noteLlmAttempt throw instead of
+ * issuing request N+1, so an attempts cap bounds real spend, not characters.
+ */
+let llmRequestAttempts = 0;
+let llmAttemptLimit = Number.POSITIVE_INFINITY;
+
+export function getLlmRequestAttempts(): number {
+  return llmRequestAttempts;
+}
+
+export function resetLlmRequestAttempts(): void {
+  llmRequestAttempts = 0;
+}
+
+export function setLlmAttemptLimit(limit: number | null): void {
+  llmAttemptLimit = limit ?? Number.POSITIVE_INFINITY;
+}
+
+export function noteLlmAttempt(): void {
+  llmRequestAttempts++;
+  if (llmRequestAttempts > llmAttemptLimit) {
+    throw new Error(`LLM attempt budget exhausted (${llmAttemptLimit})`);
+  }
 }
 
 export async function parseCharacterWikitext(

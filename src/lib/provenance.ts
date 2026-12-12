@@ -17,7 +17,8 @@ export type ProvenanceSource =
   | "kitsu"
   | "jikan"
   | "anilist"
-  | "synthesis";
+  | "synthesis"
+  | "legacy";
 
 export type ProvenanceField =
   | "roster"
@@ -31,6 +32,15 @@ export type ProvenanceField =
 
 export type ProvenanceConfidence = "authoritative" | "corroborated" | "roster-only";
 
+const KNOWN_SOURCES: ProvenanceSource[] = [
+  "fandom", "wikipedia", "bangumi", "kitsu", "jikan", "anilist", "synthesis", "legacy",
+];
+
+/** Narrow an untrusted stored string (e.g. DraftIngestion.source) to a source. */
+export function asProvenanceSource(value: string | null | undefined): ProvenanceSource | null {
+  return value && (KNOWN_SOURCES as string[]).includes(value) ? (value as ProvenanceSource) : null;
+}
+
 /** License label recorded per source. Jikan/Bangumi are unofficial/gray. */
 export const SOURCE_LICENSES: Record<ProvenanceSource, string> = {
   fandom: "CC-BY-SA-3.0",
@@ -40,6 +50,7 @@ export const SOURCE_LICENSES: Record<ProvenanceSource, string> = {
   jikan: "gray",
   anilist: "proprietary",
   synthesis: "proprietary",
+  legacy: "unknown",
 };
 
 /**
@@ -54,6 +65,7 @@ export const SOURCE_CHAPTER_CAPABLE: Record<ProvenanceSource, boolean> = {
   jikan: false,
   anilist: false,
   synthesis: false,
+  legacy: false,
 };
 
 const CHAPTER_FIELDS: ProvenanceField[] = [
@@ -65,7 +77,58 @@ const CHAPTER_FIELDS: ProvenanceField[] = [
   "relationship",
 ];
 
+/** Chapter-position fields only a chapter-capable source may write (plan §G.2). */
+const CHAPTER_POSITION_FIELDS: ProvenanceField[] = ["debut", "lastAppearance"];
+
+interface ProvenanceWriter {
+  upsert(args: {
+    where: { characterId_source_field: { characterId: string; source: string; field: string } };
+    create: Record<string, unknown>;
+    update: Record<string, unknown>;
+  }): Promise<unknown>;
+}
+
 let staleClientWarned = false;
+
+function writeProvenance(
+  writer: ProvenanceWriter,
+  characterId: string,
+  source: ProvenanceSource,
+  field: ProvenanceField,
+  opts: { externalId?: string; url?: string; confidence?: ProvenanceConfidence },
+): Promise<unknown> {
+  // Guardrail: roster-only sources must never claim a chapter position.
+  if (!SOURCE_CHAPTER_CAPABLE[source] && CHAPTER_POSITION_FIELDS.includes(field)) {
+    console.warn(
+      `[provenance] DITOLAK ${source}/${field} untuk karakter ${characterId}: sumber bukan chapter-capable, tidak boleh menulis posisi chapter.`,
+    );
+    return Promise.resolve(null);
+  }
+  const confidence: ProvenanceConfidence =
+    opts.confidence ??
+    (SOURCE_CHAPTER_CAPABLE[source] && CHAPTER_FIELDS.includes(field) ? "authoritative" : "roster-only");
+  // Unique (characterId, source, field): reruns refresh one row instead of
+  // stacking duplicates, so audit row counts stay meaningful.
+  return writer.upsert({
+    where: { characterId_source_field: { characterId, source, field } },
+    create: {
+      characterId,
+      source,
+      field,
+      externalId: opts.externalId ?? null,
+      url: opts.url ?? null,
+      license: SOURCE_LICENSES[source],
+      confidence,
+    },
+    update: {
+      ...(opts.externalId !== undefined ? { externalId: opts.externalId } : {}),
+      ...(opts.url !== undefined ? { url: opts.url } : {}),
+      license: SOURCE_LICENSES[source],
+      confidence,
+      fetchedAt: new Date(),
+    },
+  });
+}
 
 export async function recordProvenance(
   characterId: string,
@@ -86,30 +149,7 @@ export async function recordProvenance(
       }
       return;
     }
-    const confidence: ProvenanceConfidence =
-      opts.confidence ??
-      (SOURCE_CHAPTER_CAPABLE[source] && CHAPTER_FIELDS.includes(field) ? "authoritative" : "roster-only");
-    // Unique (characterId, source, field): reruns refresh one row instead of
-    // stacking duplicates, so audit row counts stay meaningful.
-    await model.upsert({
-      where: { characterId_source_field: { characterId, source, field } },
-      create: {
-        characterId,
-        source,
-        field,
-        externalId: opts.externalId ?? null,
-        url: opts.url ?? null,
-        license: SOURCE_LICENSES[source],
-        confidence,
-      },
-      update: {
-        ...(opts.externalId !== undefined ? { externalId: opts.externalId } : {}),
-        ...(opts.url !== undefined ? { url: opts.url } : {}),
-        license: SOURCE_LICENSES[source],
-        confidence,
-        fetchedAt: new Date(),
-      },
-    });
+    await writeProvenance(model as unknown as ProvenanceWriter, characterId, source, field, opts);
   } catch (err) {
     // Best-effort audit trail; never fail the write that produced the data —
     // but a swallowed error here once hid a dead table for a whole run.
@@ -117,4 +157,24 @@ export async function recordProvenance(
       `[provenance] gagal mencatat ${source}/${field} untuk karakter ${characterId}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+}
+
+/**
+ * Transactional variant: writes inside the caller's tx so provenance commits
+ * atomically with the data (approve route). Structural writer type keeps this
+ * usable with any Prisma transaction client without importing generated types.
+ * Errors propagate — the caller decides whether the tx should roll back.
+ */
+export async function recordProvenanceTx(
+  tx: { characterSourceProvenance?: unknown },
+  characterId: string,
+  source: ProvenanceSource,
+  field: ProvenanceField,
+  opts: { externalId?: string; url?: string; confidence?: ProvenanceConfidence } = {},
+): Promise<void> {
+  const model = tx.characterSourceProvenance as ProvenanceWriter | undefined;
+  if (!model) {
+    throw new Error("CharacterSourceProvenance tidak ada di Prisma client (stale generate?)");
+  }
+  await writeProvenance(model, characterId, source, field, opts);
 }

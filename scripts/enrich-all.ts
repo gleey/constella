@@ -15,7 +15,7 @@ import { fetchMediaDetail } from "../src/lib/anilist";
 import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage } from "../src/lib/fandom";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
-import { parseCharacterWikitext, type GeminiParsedCharacter, getGeminiModels, normalizeGeminiOutput } from "../src/lib/gemini";
+import { parseCharacterWikitext, type GeminiParsedCharacter, getGeminiModels, normalizeGeminiOutput, getLlmRequestAttempts, noteLlmAttempt, resetLlmRequestAttempts, setLlmAttemptLimit } from "../src/lib/gemini";
 import { resolveCharacterName } from "../src/lib/name-resolution";
 import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
 import { validateTemporalBounds } from "../src/lib/temporal";
@@ -76,6 +76,7 @@ REQUIREMENTS:
     const models = getGeminiModels();
     for (const model of models) {
       try {
+        noteLlmAttempt();
         const res = await ai.models.generateContent({
           model,
           contents: prompt,
@@ -100,6 +101,7 @@ REQUIREMENTS:
     for (const groqModel of groqModels) {
       try {
         console.log(`[Groq-Synth] Mencoba Groq (${groqModel}) untuk sintesis lore ${characterName}...`);
+        noteLlmAttempt();
         const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
           method: "POST",
           headers: {
@@ -154,13 +156,20 @@ export interface EnrichOptions {
   resume?: boolean;
   /** Hard cap on LLM calls in this run; 0/undefined = unlimited. */
   maxLlmCalls?: number;
+  /** Hard cap on real provider/model requests in this run (plan 2.1). */
+  maxLlmAttempts?: number;
   /** Shared mutable budget across ALL series in a run (Blocker 1): `main()`
    *  creates one object and passes it per series, so the cap bounds the whole
    *  run — not budget×series. `exhausted` lets callers stop between series. */
-  budget?: { calls: number; exhausted: boolean };
+  budget?: LlmBudget;
 }
 
-export interface LlmBudget { calls: number; exhausted: boolean }
+export interface LlmBudget {
+  calls: number;
+  /** Real provider/model requests tallied from gemini.ts counter (plan 2.1). */
+  attempts?: number;
+  exhausted: boolean;
+}
 
 /**
  * Consume one LLM call from a shared budget. Returns true when the cap is
@@ -177,8 +186,9 @@ export function consumeBudget(budget: LlmBudget, maxLlmCalls?: number): boolean 
 }
 
 export async function enrichMedia(config: SeriesMapping, options: EnrichOptions = {}) {
-  const budget = options.budget ?? { calls: 0, exhausted: false };
+  const budget = options.budget ?? { calls: 0, attempts: 0, exhausted: false };
   const budgetStart = budget.calls;
+  const budgetAttemptsStart = budget.attempts ?? 0;
   if (budget.exhausted) {
     console.log(`[BUDGET] Anggaran LLM habis — lewati ${config.title}. Lanjutkan dengan --resume.`);
     return;
@@ -206,9 +216,12 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   }
 
   // 1. Fetch expanded characters from AniList API (resilient)
+  // ponytail: hoisted only so the alt-roster fallback can pass title synonyms (plan 3.2).
+  let anilistSynonyms: string[] = [];
   try {
     console.log(`[AniList] Mengambil daftar karakter resmi...`);
     const anilistDetail = await fetchMediaDetail(config.anilistId);
+    anilistSynonyms = anilistDetail.synonyms ?? [];
     console.log(`[AniList] Ditemukan ${anilistDetail.characters.length} karakter.`);
 
     // Upsert all characters from AniList to ensure images and aliases are accurate
@@ -255,10 +268,11 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     try {
       const altRoster = await fetchAltCharacterRoster(
         media.title,
-        [],
+        anilistSynonyms,
         media.type === "MANHWA" ? "MANHWA" : "MANGA",
         40,
-        { mediaCharCount: dbCharacters.length },
+        // Bangumi per-media opt-in (plan 3.1): this branch is 0-char media only.
+        { sources: ["bangumi"], mediaCharCount: dbCharacters.length },
       );
       if (altRoster.length > 0) {
         console.log(`[Sumber Alt] Menemukan ${altRoster.length} karakter untuk ${media.title}.`);
@@ -315,12 +329,25 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   let failedChars = 0;
   let skippedChars = 0;
   const overBudget = () => {
+    if (budget.exhausted) return true;
     // Global counter across the whole run (options.budget, created in main).
     if (consumeBudget(budget, options.maxLlmCalls)) {
       console.log(`[BUDGET] --max-llm-calls=${options.maxLlmCalls} tercapai (global). Hentikan run; lanjutkan dengan --resume.`);
       return true;
     }
     return false;
+  };
+
+  // Attempts accounting (plan 2.1): fold the gemini.ts request counter into
+  // the shared budget at each point where a character's LLM work ends.
+  let attemptsMarker = getLlmRequestAttempts();
+  const tallyAttempts = () => {
+    const now = getLlmRequestAttempts();
+    budget.attempts = (budget.attempts ?? 0) + (now - attemptsMarker);
+    attemptsMarker = now;
+    if (options.maxLlmAttempts !== undefined && budget.attempts >= options.maxLlmAttempts) {
+      budget.exhausted = true;
+    }
   };
 
   for (const charName of priorityNames) {
@@ -438,6 +465,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`[FAIL] Gagal sintesis lore untuk ${charName}: ${msg}`);
         failedChars++;
+        tallyAttempts();
         continue;
       }
     }
@@ -445,6 +473,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     if (!parsed) {
       console.error(`[FAIL] Tidak ada lore ter-parse untuk ${charName} (${media.title}).`);
       failedChars++;
+      tallyAttempts();
       continue;
     }
 
@@ -609,19 +638,20 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     }
 
     okChars++;
+    tallyAttempts();
     // Gentle delay between character calls to keep API latency healthy
     await new Promise((r) => setTimeout(r, 1500));
   }
 
   console.log(
-    `[DONE] ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${budget.calls - budgetStart}`,
+    `[DONE] ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${budget.calls - budgetStart} llmAttempts=${(budget.attempts ?? 0) - budgetAttemptsStart}`,
   );
   try {
     await prisma.syncLog.create({
       data: {
         mode: "enrich",
         level: failedChars > 0 ? "warn" : "success",
-        message: `enrich ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${budget.calls - budgetStart}`,
+        message: `enrich ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${budget.calls - budgetStart} llmAttempts=${(budget.attempts ?? 0) - budgetAttemptsStart}`,
       },
     });
   } catch {
@@ -635,6 +665,8 @@ async function main() {
   const targetId = targetIdArg ? parseInt(targetIdArg.split("=")[1], 10) : null;
   const budgetArg = args.find((a) => a.startsWith("--max-llm-calls="));
   const maxLlmCalls = budgetArg ? Math.max(0, parseInt(budgetArg.split("=")[1], 10) || 0) : undefined;
+  const attemptsArg = args.find((a) => a.startsWith("--max-llm-attempts="));
+  const maxLlmAttempts = attemptsArg ? Math.max(0, parseInt(attemptsArg.split("=")[1], 10) || 0) : undefined;
   const resume = args.includes("--resume");
   const seriesArg = args.find((a) => a.startsWith("--series="));
   const seriesSlug = seriesArg ? seriesArg.split("=")[1].trim().toLowerCase() : null;
@@ -645,7 +677,10 @@ async function main() {
   // One shared budget for the WHOLE run (Blocker 1) — previously each series
   // got its own counter, so --max-llm-calls=500 over 1.051 series meant up to
   // 1.051×500 calls. `exhausted` stops the loop between series.
-  const budget = { calls: 0, exhausted: false };
+  const budget = { calls: 0, attempts: 0, exhausted: false };
+  // Attempts cap (plan 2.1): hard limit inside gemini.ts request paths.
+  resetLlmRequestAttempts();
+  setLlmAttemptLimit(maxLlmAttempts ?? null);
 
   let configs = await buildSeriesConfigs(targetId);
   if (seriesSlug) {
@@ -665,9 +700,13 @@ async function main() {
   for (const config of configs) {
     if (targetId && config.anilistId !== targetId) continue;
     if (budget.exhausted) break;
-    await enrichMedia(config, { resume, maxLlmCalls, budget });
+    await enrichMedia(config, { resume, maxLlmCalls, maxLlmAttempts, budget });
   }
-  console.log(`[BUDGET] Total LLM calls run ini: ${budget.calls}${maxLlmCalls !== undefined ? `/${maxLlmCalls}` : ""}`);
+  const attemptsTotal = budget.attempts ?? 0;
+  const ratio = budget.calls > 0 ? (attemptsTotal / budget.calls).toFixed(2) : "0.00";
+  console.log(
+    `[BUDGET] Total LLM calls run ini: ${budget.calls}${maxLlmCalls !== undefined ? `/${maxLlmCalls}` : ""} attempts=${attemptsTotal}${maxLlmAttempts !== undefined ? `/${maxLlmAttempts}` : ""} attempts/call=${ratio}`,
+  );
 
   console.log("\n======================================================");
   console.log("SELURUH DATA KATALOG TELAH BERHASIL DIPERKAYA VIA API!");

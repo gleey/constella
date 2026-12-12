@@ -15,6 +15,7 @@ import { resolveCharacterName, resolveFactionName } from "@/lib/name-resolution"
 import type { GeminiParsedCharacter } from "@/lib/gemini";
 import { requireAdmin } from "@/lib/admin-auth";
 import { clampChapter, lastAppearanceAfterDebut } from "@/lib/character-timeline";
+import { recordProvenanceTx, asProvenanceSource, type ProvenanceSource } from "@/lib/provenance";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -122,6 +123,13 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
         },
       });
 
+      // Provenance (plan 1.4): record where each approved field came from,
+      // atomically inside this tx. Source stored on the draft at ingest
+      // time; legacy drafts without one fall back to wikitext presence.
+      const provSource: ProvenanceSource =
+        asProvenanceSource(draft.source) ?? (draft.rawWikitext ? "fandom" : "synthesis");
+      await recordProvenanceTx(tx, character.id, provSource, "debut");
+
       // Write descriptions
       if (parsed.descriptions.length > 0) {
         await tx.characterDescription.createMany({
@@ -133,6 +141,7 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
             isSensitive: d.isSensitive,
           })),
         });
+        await recordProvenanceTx(tx, character.id, provSource, "description");
       }
 
       // Write statuses
@@ -146,6 +155,7 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
             isSensitive: s.isSensitive,
           })),
         });
+        await recordProvenanceTx(tx, character.id, provSource, "status");
       }
 
       // Write relationships (resolve names again to get IDs)
@@ -164,6 +174,7 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
             isSensitive: r.isSensitive,
           },
         });
+        await recordProvenanceTx(tx, character.id, provSource, "relationship");
       }
 
       // Write faction memberships (upsert factions if needed)
@@ -192,6 +203,7 @@ export async function POST(req: NextRequest, ctx: RouteContext) {
             isSensitive: f.isSensitive,
           },
         });
+        await recordProvenanceTx(tx, character.id, provSource, "faction");
       }
     });
   } catch (err) {
