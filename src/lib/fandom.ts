@@ -312,6 +312,9 @@ export async function resolveWikiFileUrl(
     });
     const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
       headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+      // No signal here previously: a hung wiki response stalled the caller
+      // (and the lore sync's advisory lock) forever.
+      signal: AbortSignal.timeout(20000),
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -1569,6 +1572,9 @@ export async function fetchCharacterImage(
 
     const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
       headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+      // No signal here previously: a hung wiki response stalled the caller
+      // (and the lore sync's advisory lock) forever.
+      signal: AbortSignal.timeout(20000),
     });
     if (res.ok) {
       const json = await res.json();
@@ -1624,6 +1630,7 @@ export async function fetchCharacterImage(
 
         const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
           headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+          signal: AbortSignal.timeout(20000),
         });
         if (res.ok) {
           const json = await res.json();
@@ -1691,7 +1698,9 @@ export async function fetchWikitext(
 
   let res: Response;
   try {
-    res = await fetch(`${apiUrl(wikiSubdomain)}?${params}`);
+    res = await fetch(`${apiUrl(wikiSubdomain)}?${params}`, {
+      signal: AbortSignal.timeout(20000),
+    });
   } catch {
     return null;
   }
@@ -1776,7 +1785,9 @@ export async function searchPages(
 
   let res: Response;
   try {
-    res = await fetch(`${apiUrl(wikiSubdomain)}?${params}`);
+    res = await fetch(`${apiUrl(wikiSubdomain)}?${params}`, {
+      signal: AbortSignal.timeout(20000),
+    });
   } catch {
     return [];
   }
@@ -2146,6 +2157,7 @@ async function fetchHubWikiCharacters(
       });
       const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
         headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+        signal: AbortSignal.timeout(20000),
       });
       if (res.ok) {
         const data = await res.json();
@@ -2272,7 +2284,9 @@ export async function fetchFandomCategoryCharactersPaginated(
         });
         if (gcmcontinue) params.set("gcmcontinue", gcmcontinue);
 
-        const res = await fetch(`${apiUrl(subdomain)}?${params}`);
+        const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
+          signal: AbortSignal.timeout(20000),
+        });
         if (!res.ok) break;
 
         const data = await res.json();
@@ -2727,6 +2741,9 @@ async function fetchRenderedInfobox(
   try {
     const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
       headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+      // No signal here previously: a hung wiki response stalled the caller
+      // (and the lore sync's advisory lock) forever.
+      signal: AbortSignal.timeout(20000),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as { parse?: { text?: string } };

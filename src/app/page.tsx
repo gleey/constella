@@ -700,6 +700,11 @@ export default function HomePage() {
                           alt={item.title}
                           fill
                           draggable={false}
+                          // First visible card is the LCP element on home;
+                          // priority (eager + preload) silences the LCP
+                          // warning and speeds first paint. Copies 2-3 of
+                          // the looped rail stay lazy.
+                          priority={idx === 0}
                           className="object-cover group-hover:scale-105 transition-transform duration-500 pointer-events-none"
                           unoptimized
                         />

@@ -5,12 +5,68 @@
  * Uses @google/genai SDK.
  */
 
+import http from "node:http";
+import https from "node:https";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getAiProviders, getExtractionSettings, type ExtractionSettings } from "@/lib/ai-config";
 
 // ponytail: env-based model getters (getGeminiModels etc.) deleted — all LLM
 // paths now go through getAiProviders() (DB /admin/settings, env fallback
 // inside ai-config). Dead sync getters invited env-bypass regressions.
+
+/**
+ * POST JSON via node:http(s) pinned to IPv4, returning a fetch-style Response.
+ * Node's global fetch (undici) fails with a bare ETIMEDOUT against some
+ * providers (observed: inference.freepi.ai): its resolver picks the host's
+ * NAT64 IPv6 (64:ff9b::/96), unreachable from this network, and never falls
+ * back — while the A record works (curl and raw https.request family:4 both
+ * succeed). Same workaround as live-chapters.requestIPv4Now. Upgrade path:
+ * an undici Agent({ connect: { family: 4 } }) dispatcher if the `undici`
+ * package is ever added as a dependency.
+ */
+function postJsonIPv4(
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+  timeoutMs: number,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const lib = u.protocol === "http:" ? http : https;
+    const req = lib.request(
+      {
+        protocol: u.protocol,
+        hostname: u.hostname,
+        port: u.port || (u.protocol === "http:" ? 80 : 443),
+        path: u.pathname + u.search,
+        method: "POST",
+        family: 4,
+        headers: { ...headers, "Content-Length": Buffer.byteLength(body) },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk) => chunks.push(chunk as Buffer));
+        res.on("end", () => {
+          clearTimeout(timer);
+          resolve(
+            new Response(Buffer.concat(chunks).toString("utf8"), {
+              status: res.statusCode ?? 0,
+            }),
+          );
+        });
+      },
+    );
+    const timer = setTimeout(
+      () => req.destroy(new Error(`POST ${u.hostname} timed out after ${timeoutMs}ms`)),
+      timeoutMs,
+    );
+    req.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    req.end(body);
+  });
+}
 
 
 export interface GeminiParsedCharacter {
@@ -181,7 +237,15 @@ function asRecord(val: unknown): Record<string, unknown> {
 }
 
 function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  if (!(err instanceof Error)) return String(err);
+  // Surface the root cause code (e.g. ETIMEDOUT) — fetch hides it behind a
+  // bare "fetch failed" message, which made Freepi outages undiagnosable.
+  const cause = (err as { cause?: unknown }).cause;
+  const code =
+    cause && typeof cause === "object"
+      ? (cause as { code?: unknown }).code
+      : undefined;
+  return typeof code === "string" && code ? `${err.message} (${code})` : err.message;
 }
 
 function parseChapterInt(val: unknown, fallback: number): number {
@@ -482,13 +546,16 @@ export async function parseWithOpenAICompatible(
       let response: Response;
       try {
         noteLlmAttempt();
-        response = await fetch(url, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-          // ponytail: max_tokens bounds runaway generations (free models can
-          // ramble to 5000+ tokens = 2min+); admin-configurable in
-          // /admin/settings. Reasoning models spend part of the cap thinking.
-          body: JSON.stringify({
+        // ponytail: max_tokens bounds runaway generations (free models can
+        // ramble to 5000+ tokens = 2min+); admin-configurable in
+        // /admin/settings. Reasoning models spend part of the cap thinking.
+        // Free-tier calls legitimately take ~70–130s; the timeout above the
+        // helper kills only true hangs. postJsonIPv4 (not fetch): see its
+        // doc comment — undici ETIMEDOUTs against Freepi-class hosts.
+        response = await postJsonIPv4(
+          url,
+          { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          JSON.stringify({
             model,
             messages: [
               { role: "system", content: SYSTEM_INSTRUCTION + OUTPUT_SCHEMA_CONTRACT },
@@ -498,9 +565,8 @@ export async function parseWithOpenAICompatible(
             temperature: settings.temperature,
             max_tokens: settings.maxTokens,
           }),
-          // Free-tier calls legitimately take ~70–130s; the cap kills only true hangs.
-          signal: AbortSignal.timeout(settings.requestTimeoutSec * 1000),
-        });
+          settings.requestTimeoutSec * 1000,
+        );
       } catch (err) {
         lastErr = err;
         break; // network error → next model
@@ -665,10 +731,10 @@ export async function parsePromptWithProviders(
           text = stripFences(res.text ?? "");
         } else {
           const baseUrl = provider.baseUrl || "https://api.groq.com/openai/v1";
-          const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
-            body: JSON.stringify({
+          const response = await postJsonIPv4(
+            `${baseUrl.replace(/\/+$/, "")}/chat/completions`,
+            { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
+            JSON.stringify({
               model,
               messages: [
                 { role: "system", content: systemPrompt },
@@ -678,8 +744,8 @@ export async function parsePromptWithProviders(
               temperature: settings.temperature,
               max_tokens: settings.maxTokens,
             }),
-            signal: AbortSignal.timeout(settings.requestTimeoutSec * 1000),
-          });
+            settings.requestTimeoutSec * 1000,
+          );
           if (!response.ok) {
             const errText = await response.text().catch(() => "");
             throw new Error(`${provider.label} API error (${response.status}) on ${model}: ${errText}`);

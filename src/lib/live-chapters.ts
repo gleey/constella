@@ -1,3 +1,4 @@
+import dns from "node:dns";
 import https from "node:https";
 import { prisma } from "./prisma";
 import { cacheGet, cacheSet } from "./api-cache";
@@ -90,18 +91,30 @@ interface MangaUpdatesDetail {
   completed?: boolean;
 }
 
-function requestIPv4Now(url: string, options: { method?: string; body?: string; headers?: Record<string, string> } = {}) {
-  return new Promise<{ ok: boolean; status: number; json: <T = unknown>() => Promise<T> }>((resolve, reject) => {
-    const u = new URL(url);
+type MuResponse = {
+  ok: boolean;
+  status: number;
+  json: <T = unknown>() => Promise<T>;
+};
+type MuOptions = { method?: string; body?: string; headers?: Record<string, string> };
+
+function requestOnce(u: URL, addr: string, options: MuOptions): Promise<MuResponse> {
+  return new Promise<MuResponse>((resolve, reject) => {
     const req = https.request(
       {
         protocol: u.protocol,
-        hostname: u.hostname,
+        hostname: addr,
+        // SNI + Host pinned to the real name while connecting to a raw A
+        // record: a plain hostname lookup can land on an anycast node that
+        // serves the dev.mangaupdates.com certificate (TLS mismatch errors
+        // observed for api.mangaupdates.com).
+        servername: u.hostname,
         port: u.port || 443,
         path: u.pathname + u.search,
         method: options.method || "GET",
         family: 4,
         headers: {
+          Host: u.hostname,
           "User-Agent": "Constella/1.0",
           ...options.headers,
         },
@@ -124,6 +137,28 @@ function requestIPv4Now(url: string, options: { method?: string; body?: string; 
     if (options.body) req.write(options.body);
     req.end();
   });
+}
+
+async function requestIPv4Now(url: string, options: MuOptions = {}): Promise<MuResponse> {
+  const u = new URL(url);
+  let addresses: string[] = [];
+  try {
+    addresses = (
+      await dns.promises.lookup(u.hostname, { all: true, family: 4 })
+    ).map((r) => r.address);
+  } catch {
+    addresses = [];
+  }
+  if (addresses.length === 0) addresses = [u.hostname];
+  let lastErr: unknown = null;
+  for (const addr of addresses) {
+    try {
+      return await requestOnce(u, addr, options);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 /**
