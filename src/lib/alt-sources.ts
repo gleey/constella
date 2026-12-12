@@ -21,6 +21,7 @@ import { resolveCharacterName } from "./name-resolution";
 const WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php";
 const KITSU_API = "https://kitsu.io/api/edge";
 const JIKAN_API = "https://api.jikan.moe/v4";
+const BANGUMI_API = "https://api.bgm.tv/v0";
 
 /**
  * Fallback lookups are repeated once per character during a lore sync, so a
@@ -675,7 +676,23 @@ export function buildKitsuCharacterText(character: KitsuCharacter, seriesTitle: 
 // Unified fallback resolver
 // ---------------------------------------------------------------------------
 
-export type AltSourceName = "wikipedia" | "kitsu" | "jikan";
+export type AltSourceName = "wikipedia" | "kitsu" | "jikan" | "bangumi";
+
+/**
+ * Source roles (plan §2.1/2.2): only chapter-capable sources may write
+ * chapter fields. Bangumi/Kitsu/Jikan are roster-only — Bangumi character
+ * names are native-script (JP/CN), so it stays opt-in (`sources` includes
+ * "bangumi" or BANGUMI_ROSTER=1) and never feeds lore text to the extractor.
+ */
+export const ALT_SOURCE_META: Record<
+  AltSourceName,
+  { priority: number; chapterCapable: boolean; license: string }
+> = {
+  wikipedia: { priority: 20, chapterCapable: true, license: "CC-BY-SA-4.0" },
+  bangumi: { priority: 30, chapterCapable: false, license: "gray" },
+  kitsu: { priority: 40, chapterCapable: false, license: "proprietary" },
+  jikan: { priority: 50, chapterCapable: false, license: "gray" },
+};
 
 export interface AltCharacterSource {
   /** Where the text came from. */
@@ -746,6 +763,119 @@ export async function fetchAltCharacterText(
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Bangumi (roster-only, opt-in)
+// ---------------------------------------------------------------------------
+
+export interface BangumiCharacterCandidate {
+  name: string;
+  aliases: string[];
+  imageUrl: string;
+  externalId: string;
+}
+
+/** Pure parser for GET /v0/subjects/{id}/characters payloads (testable). */
+export function parseBangumiCharacters(
+  json: unknown,
+  maxResults = 60,
+): BangumiCharacterCandidate[] {
+  if (!Array.isArray(json)) return [];
+  const out: BangumiCharacterCandidate[] = [];
+  for (const item of json) {
+    if (!item || typeof item !== "object") continue;
+    const c = item as { id?: unknown; name?: unknown; images?: Record<string, unknown> };
+    const name = typeof c.name === "string" ? c.name.trim() : "";
+    if (!name) continue;
+    const imgs = c.images ?? {};
+    const imageUrl = [imgs.large, imgs.medium, imgs.grid, imgs.small]
+      .find((v): v is string => typeof v === "string" && v.length > 0) ?? "";
+    out.push({
+      name,
+      aliases: [],
+      imageUrl,
+      externalId: c.id != null ? String(c.id) : "",
+    });
+    if (out.length >= maxResults) break;
+  }
+  return out;
+}
+
+/** Pick the subject whose name/name_cn actually matches a known title form. */
+export function pickBangumiSubject(
+  data: Array<{ id?: unknown; name?: unknown; name_cn?: unknown }>,
+  titles: string[],
+): number | null {
+  const forms = titles.filter((t) => t?.trim()).map((t) => t.trim());
+  const match =
+    data.find((d) =>
+      [d.name, d.name_cn].some((n) => {
+        if (typeof n !== "string") return false;
+        const cn = normTitle(n);
+        if (!cn) {
+          // Non-Latin title (normTitle strips it away): raw exact match only.
+          return forms.some((t) => t.trim().toLowerCase() === n.trim().toLowerCase());
+        }
+        return forms.some((t) => normTitle(t) === cn);
+      }),
+    ) ??
+    data.find((d) =>
+      [d.name, d.name_cn].some(
+        (n) => typeof n === "string" && forms.some((t) => isStrongTitleMatch(t, n)),
+      ),
+    );
+  return typeof match?.id === "number" ? match.id : null;
+}
+
+async function fetchBangumiJson(path: string, init?: RequestInit): Promise<unknown | null> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(`${BANGUMI_API}${path}`, {
+      ...init,
+      headers: { ...REQUEST_HEADERS, ...(init?.headers ?? {}) },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * Roster from Bangumi subjects (manga/book type 1). Two sequential calls per
+ * series, i.e. comfortably under the ≤1 rps etiquette. Names are native
+ * script; callers must treat this as opt-in roster/image data only.
+ */
+export async function fetchBangumiCharacterRoster(
+  seriesTitle: string,
+  synonyms: string[] = [],
+  maxResults = 60,
+): Promise<BangumiCharacterCandidate[]> {
+  const cacheKey = `alt:bangumi-chars:${normTitle(seriesTitle)}`;
+  const hit = cacheGet<BangumiCharacterCandidate[]>(cacheKey);
+  if (hit) return hit;
+
+  const titles = [seriesTitle, ...synonyms].filter((t) => t?.trim().length >= 3).slice(0, 3);
+  let results: BangumiCharacterCandidate[] = [];
+  for (const title of titles) {
+    const search = (await fetchBangumiJson("/search/subjects?subject_type=1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keyword: title, responseGroup: "small", limit: 5 }),
+    })) as { data?: Array<{ id?: unknown; name?: unknown; name_cn?: unknown }> } | null;
+    const subjectId = pickBangumiSubject(search?.data ?? [], titles);
+    if (!subjectId) continue;
+    const chars = await fetchBangumiJson(`/subjects/${subjectId}/characters`);
+    results = parseBangumiCharacters(chars, maxResults);
+    if (results.length > 0) break;
+  }
+  cacheSet(cacheKey, results, ALT_CACHE_TTL);
+  return results;
+}
+
 /**
  * List the characters a fallback source knows about for a series, so the catalog
  * can be populated even when no Fandom wiki exists.
@@ -755,6 +885,7 @@ export async function fetchAltCharacterRoster(
   synonyms: string[] = [],
   expectedType: "MANGA" | "MANHWA" | "UNKNOWN" = "UNKNOWN",
   maxResults = 60,
+  opts: { sources?: AltSourceName[] } = {},
 ): Promise<Array<{ name: string; aliases: string[]; imageUrl: string; source: AltSourceName }>> {
   const roster: Array<{ name: string; aliases: string[]; imageUrl: string; source: AltSourceName }> = [];
   const seen = new Set<string>();
@@ -853,6 +984,26 @@ export async function fetchAltCharacterRoster(
     }
   } catch {
     // Return whatever we have.
+  }
+
+  // Bangumi: opt-in only (native-script names; roster/image fill, never lore
+  // or chapter fields). Enabled via opts.sources or BANGUMI_ROSTER=1.
+  if (opts.sources?.includes("bangumi") || process.env.BANGUMI_ROSTER === "1") {
+    try {
+      const bangumiChars = await fetchBangumiCharacterRoster(seriesTitle, synonyms, maxResults);
+      for (const c of bangumiChars) {
+        const candidates = roster.map((character, index) => ({ ...character, id: String(index) }));
+        const matchedId = resolveCharacterName(c.name, candidates);
+        if (matchedId !== null) {
+          const existing = roster[Number(matchedId)];
+          if (!existing.imageUrl) existing.imageUrl = c.imageUrl;
+        } else if (roster.length < maxResults) {
+          push(c.name, [], c.imageUrl, "bangumi");
+        }
+      }
+    } catch {
+      // Return whatever we have.
+    }
   }
 
   return roster;

@@ -40,12 +40,25 @@ export function isValidWikiTarget(target: string): boolean {
  * e.g., "solo-leveling" → "https://solo-leveling.fandom.com/api.php"
  *       "webtoon#PIGPEN" → "https://webtoon.fandom.com/api.php"
  */
+/**
+ * MediaWiki API URL for an arbitrary host (Fandom subdomains today;
+ * Miraheze/wiki.gg/independent wikis via plan Fase 5). Host is validated to
+ * a conservative hostname charset so it can never inject ports/paths.
+ */
+export function apiUrlForHost(host: string): string {
+  const clean = (host || "").trim().toLowerCase();
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(clean)) {
+    throw new Error(`Invalid wiki host: "${host}"`);
+  }
+  return `https://${clean}${FANDOM_API_PATH}`;
+}
+
 function apiUrl(wikiSubdomain: string): string {
   const { subdomain } = parseWikiTarget(wikiSubdomain);
   if (!/^[a-z0-9-]+$/i.test(subdomain)) {
     throw new Error(`Invalid Fandom wiki subdomain: "${subdomain}"`);
   }
-  return `https://${subdomain}.fandom.com${FANDOM_API_PATH}`;
+  return apiUrlForHost(`${subdomain}.fandom.com`);
 }
 
 /** Path to persistent wiki subdomain cache file. */

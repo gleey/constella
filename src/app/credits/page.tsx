@@ -95,11 +95,16 @@ export default function CreditsPage() {
               <a href="https://kitsu.io" target="_blank" rel="noopener noreferrer" className={extLinkCls}>
                 Kitsu API
               </a>
-              , and the{" "}
+              , the{" "}
               <a href="https://jikan.moe" target="_blank" rel="noopener noreferrer" className={extLinkCls}>
                 Jikan API
               </a>
-              .
+              , and{" "}
+              <a href="https://bangumi.tv" target="_blank" rel="noopener noreferrer" className={extLinkCls}>
+                Bangumi
+              </a>{" "}
+              (roster portraits only, opt-in). Sources that forbid commercial or derivative reuse
+              (e.g. Namu Wiki, TV Tropes) are deliberately excluded from the automated pipeline.
             </p>
           </Section>
 

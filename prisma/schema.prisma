@@ -21,6 +21,8 @@ model Media {
   genres                 String[]       @default([])
   // AniList series links: [{ anilistId, title, coverImage, relationType: "PREQUEL"|"SEQUEL" }]
   relations              Json           @default("[]")
+  wikiHost               String?        // resolved MediaWiki host (e.g. "solo-leveling.fandom.com")
+  wikiLicense            String?        // license of that wiki (e.g. "CC-BY-SA-3.0")
   characters             Character[]
   relationships          Relationship[]
   factions               Faction[]
@@ -43,6 +45,7 @@ model Character {
   factionMemberships  FactionMembership[]
   sourceRelations     Relationship[]         @relation("SourceCharacter")
   targetRelations     Relationship[]         @relation("TargetCharacter")
+  sourceProvenance    CharacterSourceProvenance[]
 
   @@index([mediaId, introducedAtChapter])
 }
@@ -189,6 +192,25 @@ model Ticket {
   updatedAt   DateTime @updatedAt
 
   @@index([status, createdAt])
+}
+
+/// Where a character field came from (source adapters, plan Fase 1).
+/// Roster-only sources (AniList/Jikan/Kitsu/Bangumi) must never be credited
+/// with chapter fields — confidence "roster-only" marks exactly that.
+model CharacterSourceProvenance {
+  id          String   @id @default(uuid())
+  characterId String
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  source      String   // fandom | wikipedia | bangumi | kitsu | jikan | anilist | synthesis
+  field       String   // roster | image | description | status | faction | relationship | debut
+  externalId  String?
+  url         String?
+  license     String
+  confidence  String   // authoritative | corroborated | roster-only
+  fetchedAt   DateTime @default(now())
+
+  @@index([characterId])
+  @@index([source, field])
 }
 
 /// Editable static pages (About, etc.) managed from the admin dashboard.

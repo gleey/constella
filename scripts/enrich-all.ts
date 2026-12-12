@@ -7,7 +7,7 @@
  *  4. Name Resolution & Direct Publishing to PostgreSQL.
  *
  * Usage:
- *  npx tsx -r dotenv/config scripts/enrich-all.ts [--mediaId=<id>] [--series=<slug>]
+ *  npx tsx -r dotenv/config scripts/enrich-all.ts [--mediaId=<id>] [--series=<slug>] [--resume] [--max-llm-calls=N]
  */
 
 import { prisma } from "../src/lib/prisma";
@@ -17,6 +17,7 @@ import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
 import { parseCharacterWikitext, type GeminiParsedCharacter, getGeminiModels, normalizeGeminiOutput } from "../src/lib/gemini";
 import { resolveCharacterName } from "../src/lib/name-resolution";
+import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
 import { validateTemporalBounds } from "../src/lib/temporal";
 import { GoogleGenAI } from "@google/genai";
 import { FACTION_COLORS, hashString, buildSeriesConfigs, type SeriesMapping } from "./series-config";
@@ -149,6 +150,10 @@ REQUIREMENTS:
 export interface EnrichOptions {
   /** Limit used when a series has no curated mainCharacters override. */
   limit?: string;
+  /** Skip characters that already have descriptions (backlog runs, plan Fase 2). */
+  resume?: boolean;
+  /** Hard cap on LLM calls in this run; 0/undefined = unlimited. */
+  maxLlmCalls?: number;
 }
 
 export async function enrichMedia(config: SeriesMapping, options: EnrichOptions = {}) {
@@ -163,6 +168,15 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   if (!media) {
     console.warn(`[WARN] Media ${config.title} belum ada di database. Lewati.`);
     return;
+  }
+
+  // Remember the resolved wiki host so audits don't need the subdomain cache.
+  if (config.fandomWiki && !media.wikiHost) {
+    const host = `${config.fandomWiki.split("#")[0].trim()}.fandom.com`;
+    await prisma.media.update({
+      where: { id: media.id },
+      data: { wikiHost: host, wikiLicense: "CC-BY-SA-3.0" },
+    });
   }
 
   // 1. Fetch expanded characters from AniList API (resilient)
@@ -184,9 +198,10 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
             where: { id: existing.id },
             data: { imageUrl: c.imageUrl, aliases: Array.from(new Set([...existing.aliases, ...c.aliases])) },
           });
+          await recordProvenance(existing.id, "anilist", "image");
         }
       } else {
-        await prisma.character.create({
+        const created = await prisma.character.create({
           data: {
             mediaId: media.id,
             name: c.name,
@@ -195,6 +210,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
             introducedAtChapter: 1, // Will be refined by Gemini
           },
         });
+        await recordProvenance(created.id, "anilist", "roster");
       }
     }
   } catch (err: unknown) {
@@ -220,7 +236,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       if (altRoster.length > 0) {
         console.log(`[Sumber Alt] Menemukan ${altRoster.length} karakter untuk ${media.title}.`);
         for (const rc of altRoster) {
-          await prisma.character.create({
+          const created = await prisma.character.create({
             data: {
               mediaId: media.id,
               name: rc.name,
@@ -228,6 +244,9 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
               imageUrl: rc.imageUrl || "",
               introducedAtChapter: 1,
             },
+          });
+          await recordProvenance(created.id, rc.source, "roster", {
+            confidence: "roster-only",
           });
         }
         dbCharacters = await prisma.character.findMany({ where: { mediaId: media.id } });
@@ -252,6 +271,19 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     priorityNames = dbCharacters.slice(0, autoLimit).map((c) => c.name);
     console.log(`[AUTO] Seri "${media.title}" tanpa override → auto-pilih ${priorityNames.length} karakter untuk pengayaan.`);
   }
+  let llmCalls = 0;
+  let okChars = 0;
+  let failedChars = 0;
+  let skippedChars = 0;
+  const overBudget = () => {
+    // maxLlmCalls=0 is a real budget (no LLM calls), not "unlimited".
+    if (options.maxLlmCalls !== undefined && ++llmCalls > options.maxLlmCalls) {
+      console.log(`[BUDGET] --max-llm-calls=${options.maxLlmCalls} tercapai. Hentikan run; lanjutkan dengan --resume.`);
+      return true;
+    }
+    return false;
+  };
+
   for (const charName of priorityNames) {
     console.log(`\n--- Memproses Karakter: ${charName} (${config.title}) ---`);
     const dbChar = dbCharacters.find((c) => resolveCharacterName(charName, [c]) !== null) ||
@@ -259,16 +291,28 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
 
     if (!dbChar) {
       console.log(`[SKIP] Karakter ${charName} tidak ditemukan di database.`);
+      skippedChars++;
       continue;
     }
 
+    if (options.resume) {
+      const existing = await prisma.characterDescription.count({ where: { characterId: dbChar.id } });
+      if (existing > 0) {
+        console.log(`[RESUME-SKIP] ${dbChar.name} sudah punya ${existing} deskripsi.`);
+        skippedChars++;
+        continue;
+      }
+    }
+
     let parsed: GeminiParsedCharacter | null = null;
+    let loreSource: ProvenanceSource = "synthesis";
     let sourcedDebut: number | null = null;
     let sourcedLast: number | null = null;
     if (isBrokenImageUrl(dbChar.imageUrl)) {
       const portrait = config.fandomWiki ? await fetchCharacterImage(config.fandomWiki, dbChar.name, dbChar.aliases) : null;
       if (portrait) {
         await prisma.character.update({ where: { id: dbChar.id }, data: { imageUrl: portrait } });
+        await recordProvenance(dbChar.id, "fandom", "image");
       }
     }
 
@@ -286,6 +330,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         dbChar.introducedAtChapter = sourcedDebut;
         dbChar.debutKnown = true;
         await prisma.character.update({ where: { id: dbChar.id }, data: { introducedAtChapter: sourcedDebut, debutKnown: true } });
+        await recordProvenance(dbChar.id, "fandom", "debut");
       } else {
         sourcedDebut = null;
       }
@@ -293,8 +338,10 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       if (rawLast !== null && rawLast <= media.totalChapters) {
         sourcedLast = rawLast;
         await prisma.character.update({ where: { id: dbChar.id }, data: { lastAppearanceChapter: rawLast } });
+        await recordProvenance(dbChar.id, "fandom", "debut");
       }
       if (wikiRes && wikiRes.wikitext.length > 500) {
+        if (overBudget()) break;
         const cleaned = cleanWikitextForLLM(wikiRes.wikitext, 12000);
         console.log(`[Fandom] Menemukan wikitext untuk "${wikiRes.title}" (${wikiRes.wikitext.length} chars, dibersihkan jadi ${cleaned.length} chars).`);
         console.log(`[Gemini] Mengekstrak data temporal dengan Gemini API...`);
@@ -304,6 +351,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           media.chapterNumberingSource,
           media.totalChapters
         );
+        if (parsed) loreSource = "fandom";
       } else {
         console.log(`[Fandom] Wikitext untuk ${charName} tidak ditemukan atau terlalu pendek.`);
       }
@@ -324,6 +372,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           media.type === "MANHWA" ? "MANHWA" : "MANGA",
         );
         if (alt && alt.text.length >= 200) {
+          if (overBudget()) break;
           const cleaned = cleanWikitextForLLM(alt.text, 12000);
           console.log(`[Sumber Alt] ${alt.attribution} → ${cleaned.length} chars.`);
           parsed = await parseCharacterWikitext(
@@ -332,6 +381,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
             media.chapterNumberingSource,
             media.totalChapters,
           );
+          if (parsed) loreSource = alt.source;
         }
       } catch (err) {
         console.warn(`[WARN] Sumber alternatif gagal untuk ${charName}: ${(err as Error).message}`);
@@ -340,17 +390,24 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
 
     // B. Fallback: Lore synthesis with Gemini if wikitext failed
     if (!parsed) {
+      if (overBudget()) break;
       try {
         console.log(`[Gemini] Menggunakan ekstraksi lore terarah untuk ${charName}...`);
         parsed = await synthesizeLoreViaGemini(charName, media.title, media.totalChapters, allNamesList);
+        loreSource = "synthesis";
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        console.error(`[ERROR] Gagal sintesis lore untuk ${charName}: ${msg}`);
+        console.error(`[FAIL] Gagal sintesis lore untuk ${charName}: ${msg}`);
+        failedChars++;
         continue;
       }
     }
 
-    if (!parsed) continue;
+    if (!parsed) {
+      console.error(`[FAIL] Tidak ada lore ter-parse untuk ${charName} (${media.title}).`);
+      failedChars++;
+      continue;
+    }
 
     // C. Update Character debut chapter (+ last appearance when the infobox states one)
     const introduced = sourcedDebut ?? (dbChar.debutKnown ? dbChar.introducedAtChapter : Math.min(Math.max(1, parsed.introducedAtChapter || 1), media.totalChapters));
@@ -362,6 +419,10 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         ...(sourcedLast !== null ? { lastAppearanceChapter: sourcedLast } : {}),
       },
     });
+    if (sourcedDebut === null) {
+      // LLM-estimated debut: recorded, but never as authoritative data.
+      await recordProvenance(dbChar.id, loreSource, "debut", { confidence: "roster-only" });
+    }
 
     // D. Upsert Descriptions
     if (parsed.descriptions && parsed.descriptions.length > 0) {
@@ -389,6 +450,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
               isSensitive: Boolean(desc.isSensitive),
             },
           });
+          await recordProvenance(dbChar.id, loreSource, "description");
           saved++;
         } catch {
           // ignore temporal validation formatting quirk
@@ -414,6 +476,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
               isSensitive: Boolean(st.isSensitive),
             },
           });
+          await recordProvenance(dbChar.id, loreSource, "status");
         } catch {}
       }
       console.log(`[DB] ${parsed.statuses.length} status disimpan untuk ${dbChar.name}.`);
@@ -456,6 +519,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
             isSensitive: Boolean(f.isSensitive),
           },
         });
+        await recordProvenance(dbChar.id, loreSource, "faction");
       }
     }
 
@@ -498,29 +562,47 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
               isSensitive: Boolean(r.isSensitive),
             },
           });
+          await recordProvenance(dbChar.id, loreSource, "relationship");
           relCount++;
         } catch {}
       }
       console.log(`[DB] ${relCount} relasi tersambung disimpan untuk ${dbChar.name}.`);
     }
 
+    okChars++;
     // Gentle delay between character calls to keep API latency healthy
     await new Promise((r) => setTimeout(r, 1500));
   }
 
-  console.log(`[DONE] Selesai pengayaan data untuk ${config.title}.\n`);
+  console.log(
+    `[DONE] ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${llmCalls}`,
+  );
+  try {
+    await prisma.syncLog.create({
+      data: {
+        mode: "enrich",
+        level: failedChars > 0 ? "warn" : "success",
+        message: `enrich ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${llmCalls}`,
+      },
+    });
+  } catch {
+    // Audit row only; the run itself already logged to console.
+  }
 }
 
 async function main() {
   const args = process.argv.slice(2);
   const targetIdArg = args.find((a) => a.startsWith("--mediaId="));
   const targetId = targetIdArg ? parseInt(targetIdArg.split("=")[1], 10) : null;
+  const budgetArg = args.find((a) => a.startsWith("--max-llm-calls="));
+  const maxLlmCalls = budgetArg ? Math.max(0, parseInt(budgetArg.split("=")[1], 10) || 0) : undefined;
+  const resume = args.includes("--resume");
 
   console.log("Memulai Auto-Enrichment Pipeline untuk seluruh katalog...");
 
   for (const config of await buildSeriesConfigs(targetId)) {
     if (targetId && config.anilistId !== targetId) continue;
-    await enrichMedia(config);
+    await enrichMedia(config, { resume, maxLlmCalls });
   }
 
   console.log("\n======================================================");

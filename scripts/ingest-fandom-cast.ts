@@ -10,7 +10,8 @@
 
 import { prisma } from "../src/lib/prisma";
 import { fetchFandomCategoryCharactersPaginated } from "../src/lib/fandom";
-import { fetchAltCharacterRoster } from "../src/lib/alt-sources";
+import { fetchAltCharacterRoster, type AltSourceName } from "../src/lib/alt-sources";
+import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
 import { canonicalizeName, shouldMergeCharacters } from "../src/lib/name-dedupe";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { buildSeriesConfigs } from "./series-config";
@@ -23,6 +24,12 @@ async function main() {
   const limit = limitArg ? parseInt(limitArg.split("=")[1], 10) : 500;
   const dryRun = args.includes("--dry-run");
   const emptyOnly = args.includes("--empty-only");
+  const sourcesArg = args.find((a) => a.startsWith("--sources="));
+  const validSources: AltSourceName[] = ["wikipedia", "kitsu", "jikan", "bangumi"];
+  const sources = sourcesArg
+    ? (sourcesArg.split("=")[1].split(",").map((s) => s.trim()).filter((s): s is AltSourceName =>
+        validSources.includes(s as AltSourceName)))
+    : undefined;
 
   const configs = await buildSeriesConfigs(targetId);
 
@@ -56,15 +63,20 @@ async function main() {
         config.synonyms,
         media.type === "MANHWA" ? "MANHWA" : "MANGA",
         limit,
+        { sources },
       );
       if (altCast.length === 0) {
         console.log("[CAST-ALT] Tidak ada karakter dari sumber alternatif.");
         continue;
       }
-      console.log(`[CAST-ALT] ${altCast.length} kandidat dari Wikipedia/Kitsu.`);
+      const bySource = altCast.reduce<Record<string, number>>((acc, c) => {
+        acc[c.source] = (acc[c.source] ?? 0) + 1;
+        return acc;
+      }, {});
+      console.log(`[CAST-ALT] ${altCast.length} kandidat (${Object.entries(bySource).map(([s, n]) => `${s}:${n}`).join(", ")}).`);
       await upsertCast(
         media.id,
-        altCast.map((c) => ({ name: c.name, aliases: c.aliases, imageUrl: c.imageUrl })),
+        altCast.map((c) => ({ name: c.name, aliases: c.aliases, imageUrl: c.imageUrl, source: c.source })),
         dryRun,
         config.title,
       );
@@ -81,6 +93,7 @@ interface CastCandidate {
   name: string;
   aliases?: string[];
   imageUrl?: string;
+  source?: ProvenanceSource;
 }
 
 /**
@@ -145,6 +158,11 @@ async function upsertCast(
           where: { id: existingChar.id },
           data: updates,
         });
+        if (updates.imageUrl) {
+          await recordProvenance(existingChar.id, person.source ?? "fandom", "image", {
+            confidence: "roster-only",
+          });
+        }
       }
       skipped++;
       continue;
@@ -171,6 +189,9 @@ async function upsertCast(
       name: createdChar.name,
       aliases: createdChar.aliases,
       imageUrl: createdChar.imageUrl,
+    });
+    await recordProvenance(createdChar.id, person.source ?? "fandom", "roster", {
+      confidence: "roster-only",
     });
     created++;
   }
