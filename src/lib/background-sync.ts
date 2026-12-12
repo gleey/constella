@@ -380,6 +380,7 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
             mediaTitleForms(anilistDetail),
             anilistDetail.countryOfOrigin === "KR" ? "MANHWA" : "MANGA",
             40,
+            { mediaCharCount: staleIdsBefore.size },
           );
           if (altRoster.length > 0) {
             addLog(`Sumber alternatif: ditemukan ${altRoster.length} karakter untuk ${anilistDetail.title}.`);
@@ -483,6 +484,7 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
             mediaTitleForms(anilistDetail),
             anilistDetail.countryOfOrigin === "KR" ? "MANHWA" : "MANGA",
             100,
+            { mediaCharCount: staleIdsBefore.size },
           );
           const altPool = altRoster.map((rc, index) => ({ id: String(index), name: rc.name, aliases: rc.aliases }));
           for (let i = 0; i < charactersToSync.length; i++) {

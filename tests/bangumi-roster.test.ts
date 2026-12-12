@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   ALT_SOURCE_META,
+  fetchBangumiCharacterRoster,
   parseBangumiCharacters,
   pickBangumiSubject,
 } from "../src/lib/alt-sources";
@@ -46,6 +47,31 @@ async function main() {
   assert.equal(SOURCE_CHAPTER_CAPABLE.bangumi, false);
   assert.equal(SOURCE_LICENSES.jikan, "gray");
   assert.equal(SOURCE_LICENSES.fandom, "CC-BY-SA-3.0");
+
+  // Endpoint (Blocker 3): POST /v0/search/subjects + filter.type=[1]; the
+  // legacy ?subject_type=1 param is ignored by the API and must not reappear.
+  const seenUrls: string[] = [];
+  const seenBodies: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    seenUrls.push(u);
+    if (init?.body) seenBodies.push(String(init.body));
+    const payload = u.includes("/subjects/975/characters")
+      ? [{ id: 2358, name: "モンキー・D・ルフィ", images: { large: "https://img/l.jpg" } }]
+      : { data: [{ id: 975, name: "ONE PIECE", name_cn: "" }] };
+    return { ok: true, json: async () => payload } as Response;
+  }) as typeof fetch;
+  try {
+    const roster = await fetchBangumiCharacterRoster("ONE PIECE", [], 5);
+    assert.equal(roster.length, 1);
+    assert.equal(roster[0].externalId, "2358");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.ok(seenUrls.some((u) => u.includes("/v0/search/subjects")), seenUrls.join(","));
+  assert.ok(!seenUrls.some((u) => u.includes("subject_type")), seenUrls.join(","));
+  assert.ok(seenBodies.some((b) => b.includes('"type":[1]')), seenBodies.join(","));
 
   console.log("bangumi-roster tests passed");
 }

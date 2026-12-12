@@ -861,10 +861,13 @@ export async function fetchBangumiCharacterRoster(
   const titles = [seriesTitle, ...synonyms].filter((t) => t?.trim().length >= 3).slice(0, 3);
   let results: BangumiCharacterCandidate[] = [];
   for (const title of titles) {
-    const search = (await fetchBangumiJson("/search/subjects?subject_type=1", {
+    // v0 search: POST /v0/search/subjects with filter.type. The legacy
+    // ?subject_type=1 query param is ignored by the API and returned anime
+    // subjects for manga titles (and nothing for some manhwa).
+    const search = (await fetchBangumiJson("/search/subjects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ keyword: title, responseGroup: "small", limit: 5 }),
+      body: JSON.stringify({ keyword: title, filter: { type: [1] }, responseGroup: "small", limit: 5 }),
     })) as { data?: Array<{ id?: unknown; name?: unknown; name_cn?: unknown }> } | null;
     const subjectId = pickBangumiSubject(search?.data ?? [], titles);
     if (!subjectId) continue;
@@ -885,7 +888,7 @@ export async function fetchAltCharacterRoster(
   synonyms: string[] = [],
   expectedType: "MANGA" | "MANHWA" | "UNKNOWN" = "UNKNOWN",
   maxResults = 60,
-  opts: { sources?: AltSourceName[] } = {},
+  opts: { sources?: AltSourceName[]; mediaCharCount?: number } = {},
 ): Promise<Array<{ name: string; aliases: string[]; imageUrl: string; source: AltSourceName }>> {
   const roster: Array<{ name: string; aliases: string[]; imageUrl: string; source: AltSourceName }> = [];
   const seen = new Set<string>();
@@ -988,8 +991,14 @@ export async function fetchAltCharacterRoster(
 
   // Bangumi: opt-in only (native-script names; roster/image fill, never lore
   // or chapter fields). Enabled via opts.sources or BANGUMI_ROSTER=1.
+  // Unmatched Bangumi names may only become NEW characters when the caller
+  // reports a media with 0 characters (opts.mediaCharCount === 0); without a
+  // count, fall back to "no other source produced a roster yet". Otherwise a
+  // native-script name (モンキー・D・ルフィ) cannot match the English roster
+  // and would duplicate every character. Matched portraits still merge.
   if (opts.sources?.includes("bangumi") || process.env.BANGUMI_ROSTER === "1") {
     try {
+      const allowNew = opts.mediaCharCount !== undefined ? opts.mediaCharCount === 0 : roster.length === 0;
       const bangumiChars = await fetchBangumiCharacterRoster(seriesTitle, synonyms, maxResults);
       for (const c of bangumiChars) {
         const candidates = roster.map((character, index) => ({ ...character, id: String(index) }));
@@ -997,7 +1006,7 @@ export async function fetchAltCharacterRoster(
         if (matchedId !== null) {
           const existing = roster[Number(matchedId)];
           if (!existing.imageUrl) existing.imageUrl = c.imageUrl;
-        } else if (roster.length < maxResults) {
+        } else if (allowNew && roster.length < maxResults) {
           push(c.name, [], c.imageUrl, "bangumi");
         }
       }

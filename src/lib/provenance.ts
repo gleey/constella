@@ -26,7 +26,8 @@ export type ProvenanceField =
   | "status"
   | "faction"
   | "relationship"
-  | "debut";
+  | "debut"
+  | "lastAppearance";
 
 export type ProvenanceConfidence = "authoritative" | "corroborated" | "roster-only";
 
@@ -55,6 +56,17 @@ export const SOURCE_CHAPTER_CAPABLE: Record<ProvenanceSource, boolean> = {
   synthesis: false,
 };
 
+const CHAPTER_FIELDS: ProvenanceField[] = [
+  "debut",
+  "lastAppearance",
+  "description",
+  "status",
+  "faction",
+  "relationship",
+];
+
+let staleClientWarned = false;
+
 export async function recordProvenance(
   characterId: string,
   source: ProvenanceSource,
@@ -62,14 +74,26 @@ export async function recordProvenance(
   opts: { externalId?: string; url?: string; confidence?: ProvenanceConfidence } = {},
 ): Promise<void> {
   try {
+    const model = prisma.characterSourceProvenance;
+    if (!model) {
+      // Stale Prisma client (pre-migration dev server): warn once, loudly,
+      // instead of silently dropping every provenance row forever.
+      if (!staleClientWarned) {
+        staleClientWarned = true;
+        console.warn(
+          "[provenance] CharacterSourceProvenance tidak ada di Prisma client — jalankan `npx prisma generate` lalu restart server. Pencatatan provenance dilewati.",
+        );
+      }
+      return;
+    }
     const confidence: ProvenanceConfidence =
       opts.confidence ??
-      (SOURCE_CHAPTER_CAPABLE[source] &&
-      (field === "debut" || field === "description" || field === "status" || field === "faction" || field === "relationship")
-        ? "authoritative"
-        : "roster-only");
-    await prisma.characterSourceProvenance.create({
-      data: {
+      (SOURCE_CHAPTER_CAPABLE[source] && CHAPTER_FIELDS.includes(field) ? "authoritative" : "roster-only");
+    // Unique (characterId, source, field): reruns refresh one row instead of
+    // stacking duplicates, so audit row counts stay meaningful.
+    await model.upsert({
+      where: { characterId_source_field: { characterId, source, field } },
+      create: {
         characterId,
         source,
         field,
@@ -78,8 +102,19 @@ export async function recordProvenance(
         license: SOURCE_LICENSES[source],
         confidence,
       },
+      update: {
+        ...(opts.externalId !== undefined ? { externalId: opts.externalId } : {}),
+        ...(opts.url !== undefined ? { url: opts.url } : {}),
+        license: SOURCE_LICENSES[source],
+        confidence,
+        fetchedAt: new Date(),
+      },
     });
-  } catch {
-    // Best-effort audit trail; never fail the write that produced the data.
+  } catch (err) {
+    // Best-effort audit trail; never fail the write that produced the data —
+    // but a swallowed error here once hid a dead table for a whole run.
+    console.warn(
+      `[provenance] gagal mencatat ${source}/${field} untuk karakter ${characterId}: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 }

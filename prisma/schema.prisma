@@ -202,13 +202,14 @@ model CharacterSourceProvenance {
   characterId String
   character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
   source      String   // fandom | wikipedia | bangumi | kitsu | jikan | anilist | synthesis
-  field       String   // roster | image | description | status | faction | relationship | debut
+  field       String   // roster | image | description | status | faction | relationship | debut | lastAppearance
   externalId  String?
   url         String?
   license     String
   confidence  String   // authoritative | corroborated | roster-only
   fetchedAt   DateTime @default(now())
 
+  @@unique([characterId, source, field])
   @@index([characterId])
   @@index([source, field])
 }

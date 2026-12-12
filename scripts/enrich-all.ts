@@ -154,9 +154,35 @@ export interface EnrichOptions {
   resume?: boolean;
   /** Hard cap on LLM calls in this run; 0/undefined = unlimited. */
   maxLlmCalls?: number;
+  /** Shared mutable budget across ALL series in a run (Blocker 1): `main()`
+   *  creates one object and passes it per series, so the cap bounds the whole
+   *  run — not budget×series. `exhausted` lets callers stop between series. */
+  budget?: { calls: number; exhausted: boolean };
+}
+
+export interface LlmBudget { calls: number; exhausted: boolean }
+
+/**
+ * Consume one LLM call from a shared budget. Returns true when the cap is
+ * already reached (and marks the budget exhausted so later series stop too).
+ * `maxLlmCalls === undefined` = unlimited; `0` = real zero budget.
+ */
+export function consumeBudget(budget: LlmBudget, maxLlmCalls?: number): boolean {
+  if (maxLlmCalls !== undefined && budget.calls >= maxLlmCalls) {
+    budget.exhausted = true;
+    return true;
+  }
+  budget.calls++;
+  return false;
 }
 
 export async function enrichMedia(config: SeriesMapping, options: EnrichOptions = {}) {
+  const budget = options.budget ?? { calls: 0, exhausted: false };
+  const budgetStart = budget.calls;
+  if (budget.exhausted) {
+    console.log(`[BUDGET] Anggaran LLM habis — lewati ${config.title}. Lanjutkan dengan --resume.`);
+    return;
+  }
   console.log(`\n======================================================`);
   console.log(`[ENRICH] Memulai seri: ${config.title} (AniList: ${config.anilistId})`);
   console.log(`======================================================`);
@@ -232,6 +258,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         [],
         media.type === "MANHWA" ? "MANHWA" : "MANGA",
         40,
+        { mediaCharCount: dbCharacters.length },
       );
       if (altRoster.length > 0) {
         console.log(`[Sumber Alt] Menemukan ${altRoster.length} karakter untuk ${media.title}.`);
@@ -268,17 +295,29 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   if (priorityNames.length === 0) {
     const limitArg = options.limit ?? process.argv.find((a) => a.startsWith("--limit="));
     const autoLimit = limitArg ? Math.max(1, parseInt(limitArg.split("=")[1], 10) || 15) : 15;
-    priorityNames = dbCharacters.slice(0, autoLimit).map((c) => c.name);
+    // DB-driven targeting (Blocker 2): with --resume only characters WITHOUT
+    // descriptions are candidates, so a completed character drops out of the
+    // next run's slice and the cursor advances instead of re-picking the same
+    // first 15 forever. Stable order (chapter, name) makes runs deterministic.
+    const candidates = await prisma.character.findMany({
+      where: {
+        mediaId: media.id,
+        ...(options.resume ? { descriptions: { none: {} } } : {}),
+      },
+      orderBy: [{ introducedAtChapter: "asc" }, { name: "asc" }],
+      take: autoLimit,
+      select: { name: true },
+    });
+    priorityNames = candidates.map((c) => c.name);
     console.log(`[AUTO] Seri "${media.title}" tanpa override → auto-pilih ${priorityNames.length} karakter untuk pengayaan.`);
   }
-  let llmCalls = 0;
   let okChars = 0;
   let failedChars = 0;
   let skippedChars = 0;
   const overBudget = () => {
-    // maxLlmCalls=0 is a real budget (no LLM calls), not "unlimited".
-    if (options.maxLlmCalls !== undefined && ++llmCalls > options.maxLlmCalls) {
-      console.log(`[BUDGET] --max-llm-calls=${options.maxLlmCalls} tercapai. Hentikan run; lanjutkan dengan --resume.`);
+    // Global counter across the whole run (options.budget, created in main).
+    if (consumeBudget(budget, options.maxLlmCalls)) {
+      console.log(`[BUDGET] --max-llm-calls=${options.maxLlmCalls} tercapai (global). Hentikan run; lanjutkan dengan --resume.`);
       return true;
     }
     return false;
@@ -338,7 +377,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       if (rawLast !== null && rawLast <= media.totalChapters) {
         sourcedLast = rawLast;
         await prisma.character.update({ where: { id: dbChar.id }, data: { lastAppearanceChapter: rawLast } });
-        await recordProvenance(dbChar.id, "fandom", "debut");
+        await recordProvenance(dbChar.id, "fandom", "lastAppearance");
       }
       if (wikiRes && wikiRes.wikitext.length > 500) {
         if (overBudget()) break;
@@ -575,14 +614,14 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   }
 
   console.log(
-    `[DONE] ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${llmCalls}`,
+    `[DONE] ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${budget.calls - budgetStart}`,
   );
   try {
     await prisma.syncLog.create({
       data: {
         mode: "enrich",
         level: failedChars > 0 ? "warn" : "success",
-        message: `enrich ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${llmCalls}`,
+        message: `enrich ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${budget.calls - budgetStart}`,
       },
     });
   } catch {
@@ -597,13 +636,38 @@ async function main() {
   const budgetArg = args.find((a) => a.startsWith("--max-llm-calls="));
   const maxLlmCalls = budgetArg ? Math.max(0, parseInt(budgetArg.split("=")[1], 10) || 0) : undefined;
   const resume = args.includes("--resume");
+  const seriesArg = args.find((a) => a.startsWith("--series="));
+  const seriesSlug = seriesArg ? seriesArg.split("=")[1].trim().toLowerCase() : null;
+  const slugify = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
   console.log("Memulai Auto-Enrichment Pipeline untuk seluruh katalog...");
 
-  for (const config of await buildSeriesConfigs(targetId)) {
-    if (targetId && config.anilistId !== targetId) continue;
-    await enrichMedia(config, { resume, maxLlmCalls });
+  // One shared budget for the WHOLE run (Blocker 1) — previously each series
+  // got its own counter, so --max-llm-calls=500 over 1.051 series meant up to
+  // 1.051×500 calls. `exhausted` stops the loop between series.
+  const budget = { calls: 0, exhausted: false };
+
+  let configs = await buildSeriesConfigs(targetId);
+  if (seriesSlug) {
+    configs = configs.filter((c) => slugify(c.title) === seriesSlug || String(c.anilistId) === seriesSlug);
+    console.log(`[SERIES] --series=${seriesSlug} → ${configs.length} seri cocok.`);
   }
+  if (resume && !targetId && !seriesSlug) {
+    // Pilot order: dedicated Fandom wiki first (real wikitext → grounded
+    // extraction), hub-page targets next, no-wiki last (synthesis only).
+    const rank = (w: string) => (!w ? 2 : w.includes("#") ? 1 : 0);
+    configs = configs
+      .map((c, i) => ({ c, i }))
+      .sort((a, b) => rank(a.c.fandomWiki) - rank(b.c.fandomWiki) || a.i - b.i)
+      .map(({ c }) => c);
+  }
+
+  for (const config of configs) {
+    if (targetId && config.anilistId !== targetId) continue;
+    if (budget.exhausted) break;
+    await enrichMedia(config, { resume, maxLlmCalls, budget });
+  }
+  console.log(`[BUDGET] Total LLM calls run ini: ${budget.calls}${maxLlmCalls !== undefined ? `/${maxLlmCalls}` : ""}`);
 
   console.log("\n======================================================");
   console.log("SELURUH DATA KATALOG TELAH BERHASIL DIPERKAYA VIA API!");

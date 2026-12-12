@@ -86,7 +86,7 @@ async function main() {
 
     // Fetch the secondary roster once, including portraits for names already on Wikipedia.
     const altRoster = m.characters.some((c) => isBrokenImageUrl(c.imageUrl))
-      ? await fetchAltCharacterRoster(m.title, synonyms, m.type === "MANHWA" ? "MANHWA" : "MANGA", 300)
+      ? await fetchAltCharacterRoster(m.title, synonyms, m.type === "MANHWA" ? "MANHWA" : "MANGA", 300, { mediaCharCount: m.characters.length })
       : [];
     const altCandidates = altRoster.map((c, index) => ({ ...c, id: String(index) }));
     const main = detail?.characters.find((c) => c.role === "MAIN");

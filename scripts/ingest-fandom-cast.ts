@@ -63,7 +63,7 @@ async function main() {
         config.synonyms,
         media.type === "MANHWA" ? "MANHWA" : "MANGA",
         limit,
-        { sources },
+        { sources, mediaCharCount: media._count.characters },
       );
       if (altCast.length === 0) {
         console.log("[CAST-ALT] Tidak ada karakter dari sumber alternatif.");
