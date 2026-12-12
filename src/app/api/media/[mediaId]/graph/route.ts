@@ -234,10 +234,12 @@ export async function GET(
     };
   });
 
-  // Dedupe: one edge per unordered pair — direction collapses because
-  // relationships are bidirectional in this UI (A→B and B→A are the same line).
-  // Specific lore types (Family, Enemy, Mentor, …) are preferred over the
-  // generic Ally/Rival/Friend so the label stays meaningful.
+  // Dedupe: one rendered edge per unordered pair, but every stored row keeps
+  // its own direction in `relationTypes`. The extractor writes both sides
+  // (Tomodachi→Kiriko "Wife" and Kiriko→Tomodachi "Husband"); clients pick the
+  // label/arrow for whichever endpoint is selected. Specific lore types
+  // (Family, Enemy, Mentor, …) are preferred over the generic
+  // Ally/Rival/Friend so the unselected primary label stays meaningful.
   const GENERIC_REL = new Set(["ally", "rival", "friend", "unknown", "mysterious", "unrevealed"]);
   const sorted = [...relationships].sort((a, b) =>
     Number(GENERIC_REL.has(a.relationType.toLowerCase())) - Number(GENERIC_REL.has(b.relationType.toLowerCase()))
@@ -248,7 +250,7 @@ export async function GET(
     source: string;
     target: string;
     relationType: string;
-    relationTypes: { type: string; isSensitive: boolean }[];
+    relationTypes: { type: string; isSensitive: boolean; source: string; target: string }[];
     isSensitive: boolean;
   }[] = [];
   for (const r of sorted) {
@@ -256,14 +258,26 @@ export async function GET(
     const a = r.sourceCharacterId < r.targetCharacterId ? r.sourceCharacterId : r.targetCharacterId;
     const b = r.sourceCharacterId < r.targetCharacterId ? r.targetCharacterId : r.sourceCharacterId;
     const key = `${a}|${b}`;
+    const directed = {
+      type: r.relationType,
+      isSensitive: r.isSensitive,
+      source: r.sourceCharacterId,
+      target: r.targetCharacterId,
+    };
     const existing = pairIndex.get(key);
     if (existing !== undefined) {
       const edge = edges[existing];
       // An Unknown phase must never reveal a more specific type active on the
       // same pair; when a real type is known, the placeholder is dropped.
       if (isUnknownRelation(r.relationType) && !isUnknownRelation(edge.relationType)) continue;
-      if (!edge.relationTypes.some((t) => t.type === r.relationType)) {
-        edge.relationTypes.push({ type: r.relationType, isSensitive: r.isSensitive });
+      const sameDirectionType = edge.relationTypes.find(
+        (t) => t.type === directed.type && t.source === directed.source && t.target === directed.target,
+      );
+      if (sameDirectionType) {
+        // Conservative merge: a sensitive phase hides the same directed label.
+        sameDirectionType.isSensitive = sameDirectionType.isSensitive || directed.isSensitive;
+      } else {
+        edge.relationTypes.push(directed);
       }
       edge.isSensitive = edge.isSensitive || r.isSensitive;
       continue;
@@ -274,7 +288,7 @@ export async function GET(
       source: r.sourceCharacterId,
       target: r.targetCharacterId,
       relationType: r.relationType,
-      relationTypes: [{ type: r.relationType, isSensitive: r.isSensitive }],
+      relationTypes: [directed],
       isSensitive: r.isSensitive,
     });
   }

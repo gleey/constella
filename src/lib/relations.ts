@@ -48,3 +48,134 @@ export function relationCategoryColor(relationType: string | null | undefined): 
   const id = relationCategory(relationType);
   return RELATION_CATEGORIES.find((c) => c.id === id)!.color;
 }
+
+// ---------------------------------------------------------------------------
+// Directional labels: a stored row A→B describes B's role relative to A
+// ("Wife" = B is A's wife). When B is the selected node the same pair must
+// read from B's side ("Husband", arrow B→A) — ideally from B's own outgoing
+// row when one exists (the extractor usually writes both directions), else
+// from the reciprocal label below.
+// ---------------------------------------------------------------------------
+
+export interface DirectedRelationType {
+  type: string;
+  isSensitive: boolean;
+  source?: string;
+  target?: string;
+}
+
+export interface DirectionalEdge {
+  source: string;
+  target: string;
+  relationType: string;
+  relationTypes?: DirectedRelationType[];
+  isSensitive: boolean;
+}
+
+const RECIPROCAL: Record<string, string> = {
+  wife: "Husband",
+  husband: "Wife",
+  "ex-wife": "Ex-husband",
+  "ex-husband": "Ex-wife",
+  girlfriend: "Boyfriend",
+  boyfriend: "Girlfriend",
+  superior: "Subordinate",
+  subordinate: "Superior",
+  master: "Disciple",
+  disciple: "Master",
+  mentor: "Disciple",
+  teacher: "Student",
+  student: "Teacher",
+  guardian: "Ward",
+  ward: "Guardian",
+  ancestor: "Descendant",
+  descendant: "Ancestor",
+  employer: "Employee",
+  employee: "Employer",
+  // Gendered kinship singles flip to the gender-neutral reciprocal rather
+  // than guessing the other person's gender.
+  father: "Child",
+  mother: "Child",
+  son: "Parent",
+  daughter: "Parent",
+  brother: "Sibling",
+  sister: "Sibling",
+  uncle: "Nephew / Niece",
+  aunt: "Nephew / Niece",
+  nephew: "Aunt / Uncle",
+  niece: "Aunt / Uncle",
+  grandfather: "Grandchild",
+  grandmother: "Grandchild",
+  grandson: "Grandparent",
+  granddaughter: "Grandparent",
+};
+
+/** Label for the same pair seen from the other endpoint. */
+export function reciprocalRelationType(relationType: string): string {
+  const t = (relationType || "").trim();
+  if (!t) return t;
+  const parts = t.split("/").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 2) return `${parts[1]} / ${parts[0]}`;
+  return RECIPROCAL[t.toLowerCase()] ?? t;
+}
+
+/**
+ * Relation chips for `selectedId`'s side of an edge: its own outgoing rows
+ * when present (Unknown dropped if a real type exists in that direction),
+ * otherwise the reciprocal of the primary type.
+ */
+export function relationTypesFor(
+  edge: DirectionalEdge,
+  selectedId: string,
+): { type: string; isSensitive: boolean }[] {
+  const all = edge.relationTypes?.length
+    ? edge.relationTypes
+    : [{ type: edge.relationType, isSensitive: edge.isSensitive, source: edge.source, target: edge.target }];
+  const outgoing = all.filter((r) => r.source === selectedId);
+  const incoming = all.filter((r) => r.source !== selectedId);
+  const knownOutgoing = outgoing.filter((r) => !isUnknownRelation(r.type));
+  if (knownOutgoing.length > 0) {
+    return knownOutgoing.map(({ type, isSensitive }) => ({ type, isSensitive }));
+  }
+
+  // No known outgoing row for the selected node: read the partner's rows from
+  // this side instead of falling back to a bare "Unknown" placeholder.
+  const incomingReciprocal = incoming.map((r) => ({
+    type: reciprocalRelationType(r.type),
+    isSensitive: r.isSensitive,
+  }));
+  const knownIncoming = incomingReciprocal.filter((r) => !isUnknownRelation(r.type));
+  const dedupe = (rows: { type: string; isSensitive: boolean }[]) => {
+    const seen = new Set<string>();
+    return rows.filter((r) => {
+      const key = `${r.type}\u0000${r.isSensitive}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  if (knownIncoming.length > 0) return dedupe(knownIncoming);
+  if (outgoing.length > 0) return outgoing.map(({ type, isSensitive }) => ({ type, isSensitive }));
+  if (incomingReciprocal.length > 0) return dedupe(incomingReciprocal);
+  return [{ type: edge.relationType, isSensitive: edge.isSensitive }];
+}
+
+/**
+ * Single-label view of an edge from `selectedId`: flipped=true means the
+ * arrow must point selected→partner. Highlighted edges always read outward
+ * from the selected node, even when the reciprocal label is symmetric
+ * ("Ally" stays "Ally", but the arrow turns around).
+ */
+export function relationViewFor(
+  edge: DirectionalEdge,
+  selectedId: string,
+): { label: string; flipped: boolean; isSensitive: boolean } {
+  const types = relationTypesFor(edge, selectedId);
+  const flipped = edge.target === selectedId;
+  const primary = types[0];
+  return {
+    label: primary?.type ?? edge.relationType,
+    flipped,
+    isSensitive: primary?.isSensitive ?? edge.isSensitive,
+  };
+}

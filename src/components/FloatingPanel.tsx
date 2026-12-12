@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import type { GraphNode, GraphEdge, GraphFaction } from "@/lib/types";
-import { relationCategoryColor } from "@/lib/relations";
+import { relationCategoryColor, relationTypesFor } from "@/lib/relations";
 import SpoilerToggle from "./SpoilerToggle";
 
 interface FloatingPanelProps {
@@ -330,12 +330,9 @@ export default function FloatingPanel({
                     </button>
 
                     <div className="shrink-0 text-right space-y-1">
-                      {(edge.relationTypes?.length
-                        ? edge.relationTypes
-                        : [{ type: edge.relationType, isSensitive: edge.isSensitive }]
-                      ).map((rel) => (
+                      {relationTypesFor(edge, node.id).map((rel, relIndex) => (
                         <span
-                          key={rel.type}
+                          key={`${rel.type}-${rel.isSensitive}-${relIndex}`}
                           className="block px-2 py-0.5 rounded-md text-[11px] font-semibold"
                           style={{
                             backgroundColor: `${rel.isSensitive ? "#94a3b8" : relationCategoryColor(rel.type)}1f`,

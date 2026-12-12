@@ -15,6 +15,7 @@ import { NextRequest } from "next/server";
 import { GET } from "../src/app/api/media/[mediaId]/graph/route";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
+import { relationViewFor } from "../src/lib/relations";
 
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL! });
 const prisma = new PrismaClient({ adapter });
@@ -97,11 +98,27 @@ async function main() {
   await check("no edge labelled Unknown carries a concrete relationType", async () => {
     const res = await call(media.id, "1");
     const body = (await res.json()) as {
-      edges: { relationType: string; relationTypes: { type: string }[] }[];
+      edges: {
+        source: string;
+        target: string;
+        relationType: string;
+        relationTypes: { type: string; source: string; target: string }[];
+      }[];
     };
     for (const edge of body.edges) {
       if (!/^unknown$/i.test(edge.relationType)) continue;
-      assert.equal(edge.relationTypes.length, 1, `Unknown edge carries extra types: ${edge.relationTypes.length}`);
+      assert.ok(
+        edge.relationTypes.every((t) => /^unknown$/i.test(t.type)),
+        `Unknown edge carries a concrete type: ${edge.relationTypes.map((t) => t.type).join(", ")}`,
+      );
+      assert.ok(
+        edge.relationTypes.every(
+          (t) =>
+            (t.source === edge.source && t.target === edge.target) ||
+            (t.source === edge.target && t.target === edge.source),
+        ),
+        "Unknown edge type lost its direction",
+      );
     }
   });
 
@@ -110,12 +127,20 @@ async function main() {
     const res = await call(media.id, String(Math.ceil(media.totalChapters / 2)));
     const body = (await res.json()) as {
       nodes: { id: string }[];
-      edges: { source: string; target: string }[];
+      edges: {
+        source: string;
+        target: string;
+        relationTypes: { source: string; target: string }[];
+      }[];
     };
     const ids = new Set(body.nodes.map((n) => n.id));
     for (const edge of body.edges) {
       assert.ok(ids.has(edge.source), `dangling source ${edge.source}`);
       assert.ok(ids.has(edge.target), `dangling target ${edge.target}`);
+      for (const rel of edge.relationTypes) {
+        assert.ok(ids.has(rel.source), `dangling relation source ${rel.source}`);
+        assert.ok(ids.has(rel.target), `dangling relation target ${rel.target}`);
+      }
     }
   });
 
@@ -166,6 +191,64 @@ async function main() {
       assert.equal(edge.isSensitive, true, "mixed pair not flagged sensitive");
       assert.ok(edge.relationTypes.some((t) => t.isSensitive), "no sensitive type preserved");
       assert.ok(edge.relationTypes.some((t) => !t.isSensitive), "no visible type preserved");
+    });
+  }
+
+  console.log("--- 7: one-way Wife reads as Husband from Kiriko's side ---");
+  const boys = await prisma.media.findFirst({
+    where: { title: { contains: "20th Century Boys", mode: "insensitive" } },
+    select: { id: true, totalChapters: true },
+  });
+  const tomodachi = boys
+    ? await prisma.character.findFirst({
+        where: { mediaId: boys.id, name: "Tomodachi" },
+        select: { id: true },
+      })
+    : null;
+  const kiriko = boys
+    ? await prisma.character.findFirst({
+        where: { mediaId: boys.id, name: "Kiriko Endou" },
+        select: { id: true },
+      })
+    : null;
+  if (!boys || !tomodachi || !kiriko) {
+    console.log("  SKIP 20th Century Boys fixture not in database");
+  } else {
+    await check("Tomodachi sees Wife, Kiriko sees Husband with flipped arrow", async () => {
+      // Chapter 129: Tomodachi→Kiriko "Wife" is active; Kiriko's own row is
+      // still the sensitive Unknown placeholder that starts at chapter 130
+      // as "Ex-husband", and Tomodachi dies at 133.
+      const res = await call(boys.id, "129");
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        edges: {
+          source: string;
+          target: string;
+          relationType: string;
+          isSensitive: boolean;
+          relationTypes: { type: string; isSensitive: boolean; source: string; target: string }[];
+        }[];
+      };
+      const edge = body.edges.find(
+        (e) =>
+          (e.source === tomodachi.id && e.target === kiriko.id) ||
+          (e.source === kiriko.id && e.target === tomodachi.id),
+      );
+      assert.ok(edge, "Tomodachi/Kiriko edge missing");
+      assert.ok(
+        edge.relationTypes.some(
+          (t) => t.type === "Wife" && t.source === tomodachi.id && t.target === kiriko.id,
+        ),
+        `Wife direction missing: ${JSON.stringify(edge.relationTypes)}`,
+      );
+      assert.deepEqual(relationViewFor(edge, tomodachi.id), {
+        label: "Wife",
+        flipped: edge.target === tomodachi.id,
+        isSensitive: relationViewFor(edge, tomodachi.id).isSensitive,
+      });
+      assert.equal(relationViewFor(edge, tomodachi.id).label, "Wife");
+      assert.equal(relationViewFor(edge, kiriko.id).label, "Husband");
+      assert.equal(relationViewFor(edge, kiriko.id).flipped, edge.target === kiriko.id);
     });
   }
 

@@ -40,6 +40,9 @@ export interface GraphEdgeRelationType {
   type: string;
   /** Must not be rendered until the reader reveals it. */
   isSensitive: boolean;
+  /** Direction of the stored row this type came from (source → target). */
+  source: string;
+  target: string;
 }
 
 export interface GraphEdge {

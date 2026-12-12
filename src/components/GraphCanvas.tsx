@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import cytoscape, { type Core } from "cytoscape";
 import type { GraphResponse, GraphFaction, GraphNode } from "@/lib/types";
-import { relationCategory, relationCategoryColor } from "@/lib/relations";
+import { relationCategory, relationCategoryColor, relationViewFor } from "@/lib/relations";
 import { edgeBend } from "@/lib/edge-routing";
 import { layoutChapterGraph } from "@/lib/graph-layout";
 
@@ -66,6 +66,55 @@ function rerouteEdges(cy: Core): void {
   });
 }
 
+/**
+ * Apply the selected node's perspective to every rendered edge: connected
+ * edges get that node's own relation label and an outward arrow
+ * (`flipped` renders the source arrow instead of the stored target arrow).
+ * Unconnected edges reset to the stored primary label/colour.
+ */
+function applySelectionView(
+  cy: Core,
+  edges: GraphResponse["edges"],
+  selectedNodeId: string | null,
+): void {
+  const edgesById = new Map(edges.map((edge) => [edge.id, edge]));
+  cy.nodes().removeClass("selected");
+  cy.edges().removeClass("highlighted flipped view-sensitive view-visible");
+  cy.edges().forEach((edge) => {
+    const meta = edgesById.get(edge.id());
+    if (!meta) return;
+    edge.data("label", meta.isSensitive ? "Sensitive relation" : meta.relationType);
+    edge.data("category", meta.isSensitive ? "unknown" : relationCategory(meta.relationType));
+    edge.data(
+      "color",
+      meta.isSensitive ? "#94a3b8" : relationCategoryColor(meta.relationType),
+    );
+  });
+
+  if (!selectedNodeId) return;
+  const target = cy.getElementById(selectedNodeId);
+  if (!target || target.length === 0) return;
+  target.addClass("selected");
+  target.connectedEdges().forEach((edge) => {
+    const meta = edgesById.get(edge.id());
+    if (!meta) return;
+    const view = relationViewFor(meta, selectedNodeId);
+    edge.addClass("highlighted");
+    if (view.flipped) edge.addClass("flipped");
+    if (view.isSensitive) {
+      edge.addClass("view-sensitive");
+      edge.data("label", "Sensitive relation");
+      edge.data("category", "unknown");
+      edge.data("color", "#94a3b8");
+    } else {
+      edge.addClass("view-visible");
+      edge.data("label", view.label);
+      edge.data("category", relationCategory(view.label));
+      edge.data("color", relationCategoryColor(view.label));
+    }
+  });
+}
+
 export default function GraphCanvas({
   data,
   onNodeClick,
@@ -84,6 +133,8 @@ export default function GraphCanvas({
   useEffect(() => {
     onNodeClickRef.current = onNodeClick;
   }, [onNodeClick]);
+
+  const selectedNodeIdRef = useRef<string | null>(selectedNodeId ?? null);
 
   // Handle focusNodeId changes (e.g. from search bar or related click)
   useEffect(() => {
@@ -113,22 +164,15 @@ export default function GraphCanvas({
     }
   }, [focusNodeId]);
 
-  // Highlight selected node
+  // Highlight selected node. Runs before the init effect on mount/data
+  // changes, so it records the latest selection for applySelectionView()
+  // after Cytoscape is (re)created below.
   useEffect(() => {
+    selectedNodeIdRef.current = selectedNodeId ?? null;
     const cy = cyRef.current;
-    if (!cy) return;
-
-    cy.nodes().removeClass("selected");
-    cy.edges().removeClass("highlighted");
-    if (selectedNodeId) {
-      const target = cy.getElementById(selectedNodeId);
-      if (target && target.length > 0) {
-        target.addClass("selected");
-        // Tampilkan label relasi hanya untuk edge yang terhubung ke node dipilih.
-        target.connectedEdges().addClass("highlighted");
-      }
-    }
-  }, [selectedNodeId]);
+    if (!cy || cy.destroyed()) return;
+    applySelectionView(cy, data.edges, selectedNodeId ?? null);
+  }, [selectedNodeId, data.edges]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -526,6 +570,32 @@ export default function GraphCanvas({
               "text-rotation": "autorotate",
             },
           },
+          // Selected node's own row is visible even if another phase on the
+          // same pair is sensitive; sensitive views stay dashed and masked.
+          {
+            selector: "edge.highlighted.view-visible",
+            style: {
+              "line-style": "solid",
+            },
+          },
+          {
+            selector: "edge.highlighted.view-sensitive",
+            style: {
+              "line-style": "dashed",
+              "line-dash-pattern": [6, 4],
+            },
+          },
+          // Directional view: the stored target is the selected node, so the
+          // arrow must point back out to the partner (source arrow).
+          {
+            selector: "edge.highlighted.flipped",
+            style: {
+              "target-arrow-shape": "none",
+              "source-arrow-shape": "triangle",
+              "source-arrow-color": "data(color)",
+              "arrow-scale": 1.1,
+            },
+          },
         ],
         layout: { name: "preset" },
         userZoomingEnabled: true,
@@ -566,6 +636,7 @@ export default function GraphCanvas({
       rerouteEdges(cy);
 
       cyRef.current = cy;
+      applySelectionView(cy, data.edges, selectedNodeIdRef.current);
     } catch (err) {
       console.error("Cytoscape init failed:", err);
       const message = err instanceof Error ? err.message : String(err);
