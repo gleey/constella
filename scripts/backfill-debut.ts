@@ -160,7 +160,9 @@ async function lookupWikiDebuts(
     const pending = await prisma.character.findMany({
       where: {
         mediaId: media.id,
-        ...(lastAppearanceOnly ? { lastAppearanceChapter: null } : {}),
+        ...(lastAppearanceOnly
+          ? { lastAppearanceChapter: null }
+          : { OR: [{ debutKnown: false }, { lastAppearanceChapter: null }] }),
       },
       select: { id: true, name: true, aliases: true, debutKnown: true, introducedAtChapter: true },
       take: perMedia,
