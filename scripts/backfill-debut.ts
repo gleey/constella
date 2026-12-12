@@ -19,6 +19,7 @@ import {
   fetchCharacterTimeline,
 } from "../src/lib/fandom";
 import { mediaTitleForms } from "../src/lib/anilist";
+import { recordProvenance } from "../src/lib/provenance";
 
 const TEMPLATE_MARKER = "is a character featured in";
 
@@ -180,6 +181,11 @@ async function lookupWikiDebuts(
         }
         if (Object.keys(data).length > 0) {
           await prisma.character.update({ where: { id: char.id }, data });
+          // Provenance for the wiki-sourced values just written (plan 5.2).
+          if (data.debutKnown) await recordProvenance(char.id, "fandom", "debut");
+          if (data.lastAppearanceChapter !== undefined) {
+            await recordProvenance(char.id, "fandom", "lastAppearance");
+          }
           found++;
         } else {
           missing++;

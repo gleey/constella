@@ -18,7 +18,7 @@ import {
   cleanWikitextForLLM,
   resolveFandomWikiSubdomain,
   fetchCharacterImage,
-  fetchFandomCategoryCharacters,
+  fetchFandomCategoryCharactersPaginated,
   parseInfoboxRelations,
   parseDebutFromWikitext,
   parseLastAppearanceFromWikitext,
@@ -353,7 +353,7 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
       // Merge in additional cast members from Fandom Wiki if available
       if (wikiSubdomain) {
         try {
-          const fandomChars = await fetchFandomCategoryCharacters(wikiSubdomain, 35);
+          const fandomChars = await fetchFandomCategoryCharactersPaginated(wikiSubdomain, 500);
           if (fandomChars.length > 0) {
             addLog(`Ditemukan ${fandomChars.length} karakter dari Fandom Category:Characters (${wikiSubdomain}).`);
           }

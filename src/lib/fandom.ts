@@ -2174,13 +2174,16 @@ export async function fetchFandomCategoryCharactersPaginated(
   const { subdomain, pageTitle } = parseWikiTarget(wikiSubdomain);
   if (!subdomain) return [];
 
-  // Hub wiki mode: extract from series categories and wikitext
+  // Hub wiki mode: extract from series categories and wikitext.
+  // ponytail: no fallback to the hub's general Character category below —
+  // that bucket mixes every series on the hub (probe 4.1: same roster for
+  // unrelated titles). Empty hub result means "no roster found", return [].
   if (pageTitle) {
     const hubResults = await fetchHubWikiCharacters(subdomain, pageTitle, maxResults);
     if (hubResults.length > 0) {
       cacheSet(cacheKey, hubResults, FANDOM_CACHE_TTL);
-      return hubResults;
     }
+    return hubResults;
   }
 
   // Dedicated wiki mode

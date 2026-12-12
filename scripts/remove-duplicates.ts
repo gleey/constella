@@ -27,6 +27,22 @@ const LEGACY_DUPLICATES = [
   { anilistId: 48200, title: "Classmates (empty duplicate)", keepAnilistId: 39699, requireEmpty: true },
 ];
 
+// Populated duplicates (plan 6.2): move non-overlapping characters (with their
+// lore children) into the keeper, then delete the drop side. Overlapping
+// characters stay with the keeper's own rows; drop-side copies are deleted.
+// ponytail: no relationship remapping — verified 0 rels on all pairs at write
+// time; add remap when a pair actually carries relationships.
+const MERGE_PAIRS = [
+  { dropAnilistId: 85976, keepAnilistId: 85934 },
+  { dropAnilistId: 187169, keepAnilistId: 85286 },
+  { dropAnilistId: 43290, keepAnilistId: 107790 },
+  { dropAnilistId: 107235, keepAnilistId: 99218 },
+  { dropAnilistId: 213988, keepAnilistId: 128663 },
+  { dropAnilistId: 87225, keepAnilistId: 87224 },
+];
+
+const normName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
 async function main() {
   const apply = process.argv.includes("--apply");
   console.log(`=== Catalog Duplicate & Broken Image Cleanup (${apply ? "APPLY" : "DRY RUN"}) ===`);
@@ -54,6 +70,42 @@ async function main() {
       console.log(`✓ Deleted duplicate: "${existing.title}" (AniList: ${item.anilistId}, kept: ${item.keepAnilistId})`);
     } else {
       console.log(`[dry-run] Would delete duplicate: "${existing.title}" (AniList: ${item.anilistId}, kept: ${item.keepAnilistId})`);
+    }
+  }
+
+  // Populated-pair merges (plan 6.2)
+  for (const pair of MERGE_PAIRS) {
+    const drop = await prisma.media.findUnique({
+      where: { anilistId: pair.dropAnilistId },
+      select: { id: true, title: true, _count: { select: { characters: true, relationships: true } } },
+    });
+    const keep = await prisma.media.findUnique({
+      where: { anilistId: pair.keepAnilistId },
+      select: { id: true, _count: { select: { characters: true } } },
+    });
+    if (!drop || !keep) continue;
+    if (drop._count.relationships > 0) {
+      console.log(`- Skipping merge ${pair.dropAnilistId}→${pair.keepAnilistId}: drop side has ${drop._count.relationships} relationships (remap not implemented).`);
+      continue;
+    }
+    const keepNames = new Set(
+      (await prisma.character.findMany({ where: { mediaId: keep.id }, select: { name: true } })).map((c) => normName(c.name)),
+    );
+    const dropChars = await prisma.character.findMany({
+      where: { mediaId: drop.id },
+      select: { id: true, name: true },
+    });
+    const toMove = dropChars.filter((c) => !keepNames.has(normName(c.name)));
+    const toDrop = dropChars.filter((c) => keepNames.has(normName(c.name)));
+    console.log(
+      `[merge] ${drop.title} (${pair.dropAnilistId}→${pair.keepAnilistId}): move ${toMove.length}, drop-overlap ${toDrop.length}`,
+    );
+    if (apply) {
+      for (const c of toMove) {
+        await prisma.character.update({ where: { id: c.id }, data: { mediaId: keep.id } });
+      }
+      await prisma.media.delete({ where: { id: drop.id } });
+      console.log(`✓ Merged ${pair.dropAnilistId} into ${pair.keepAnilistId}; deleted drop media.`);
     }
   }
 
