@@ -4,7 +4,7 @@
  * Run: npx tsx -r dotenv/config tests/wiki-host.test.ts
  */
 import assert from "node:assert";
-import { apiUrl, apiUrlForHost, isValidWikiTarget, parseWikiTarget } from "../src/lib/fandom";
+import { apiUrl, apiUrlForHost, formatWikiHost, isValidWikiTarget, parseWikiTarget } from "../src/lib/fandom";
 
 // Legacy bare subdomain unchanged.
 assert.deepEqual(parseWikiTarget("solo-leveling"), { subdomain: "solo-leveling", pageTitle: undefined });
@@ -38,4 +38,21 @@ assert.throws(() => apiUrl("bad_host/x"), /Invalid/);
 assert.throws(() => apiUrlForHost("no-dot"), /Invalid wiki host/);
 
 assert.equal(apiUrlForHost("en.wikipedia.org"), "https://en.wikipedia.org/w/api.php");
+
+// Followup A2: stored wikiHost is host-first, page after `#`.
+assert.equal(formatWikiHost("solo-leveling"), "solo-leveling.fandom.com");
+assert.equal(formatWikiHost("koreanwebtoons#Becoming_the_Monarch"), "koreanwebtoons.fandom.com#Becoming_the_Monarch");
+assert.equal(formatWikiHost("koreanwebtoons.fandom.com#Becoming_the_Monarch"), "koreanwebtoons.fandom.com#Becoming_the_Monarch");
+// Legacy broken form repairs on read-back.
+assert.deepEqual(parseWikiTarget("koreanwebtoons#Becoming_the_Monarch.fandom.com"), {
+  subdomain: "koreanwebtoons",
+  pageTitle: "Becoming_the_Monarch",
+});
+assert.equal(formatWikiHost("koreanwebtoons#Becoming_the_Monarch.fandom.com"), "koreanwebtoons.fandom.com#Becoming_the_Monarch");
+// apiUrlForHost tolerates a stored hub fragment.
+assert.equal(apiUrlForHost("koreanwebtoons.fandom.com#Becoming_the_Monarch"), "https://koreanwebtoons.fandom.com/api.php");
+assert.equal(apiUrl("koreanwebtoons.fandom.com#Becoming_the_Monarch"), "https://koreanwebtoons.fandom.com/api.php");
+// Generic host keeps its shape (no .fandom.com suffix appended).
+assert.equal(formatWikiHost("en.wikipedia.org#Naruto"), "en.wikipedia.org#Naruto");
+
 console.log("wiki-host tests passed");

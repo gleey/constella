@@ -118,6 +118,9 @@ async function main() {
       const byKind = (k: "dedicated" | "hub" | "none") => media.filter((m) => wikiKind(m) === k);
       return {
         generatedAt,
+        // Followup D1: explicit mediaId list so lore loss is provable per
+        // media across runs (aggregate withLore alone hid a 121→118 drop).
+        loreMediaIds: [...mediaIdsWithLore].sort(),
         media: {
           total: media.length,
           manhwa: byType("MANHWA").length,
@@ -138,6 +141,12 @@ async function main() {
           ch1Estimate,
           withoutImage: charsNoImage,
           withDescNoProvenance,
+          // Legacy template stubs ("X is a character featured in <Series>.")
+          // tracked by followup E2; 0 is the target once sole-stub chars are
+          // re-extracted (they must never be deleted while stub-only).
+          templateDesc: await tx.characterDescription.count({
+            where: { text: { contains: "is a character featured in", mode: "insensitive" } },
+          }),
         },
         cross,
         provenance: provenanceGroup

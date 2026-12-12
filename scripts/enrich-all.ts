@@ -7,12 +7,12 @@
  *  4. Name Resolution & Direct Publishing to PostgreSQL.
  *
  * Usage:
- *  npx tsx -r dotenv/config scripts/enrich-all.ts [--mediaId=<id>] [--series=<slug>] [--resume] [--max-llm-calls=N]
+ *  npx tsx -r dotenv/config scripts/enrich-all.ts [--mediaId=<id>] [--series=<slug>] [--resume] [--only-missing-lore] [--max-llm-calls=N]
  */
 
 import { prisma } from "../src/lib/prisma";
 import { fetchMediaDetail } from "../src/lib/anilist";
-import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage } from "../src/lib/fandom";
+import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage, formatWikiHost } from "../src/lib/fandom";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
 import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit } from "../src/lib/gemini";
@@ -82,6 +82,8 @@ export interface EnrichOptions {
   limit?: string;
   /** Skip characters that already have descriptions (backlog runs, plan Fase 2). */
   resume?: boolean;
+  /** Followup C1: only media with characters but zero descriptions (breadth). */
+  onlyMissingLore?: boolean;
   /** Hard cap on LLM calls in this run; 0/undefined = unlimited. */
   maxLlmCalls?: number;
   /** Hard cap on real provider/model requests in this run (plan 2.1). */
@@ -134,12 +136,21 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     return;
   }
 
+  // Followup C1 guard: breadth pass never touches already-lored media.
+  if (options.onlyMissingLore) {
+    const descCount = await prisma.characterDescription.count({ where: { character: { mediaId: media.id } } });
+    if (descCount > 0) {
+      console.log(`[ONLY-MISSING-LORE] ${config.title} sudah punya ${descCount} deskripsi — lewati.`);
+      return;
+    }
+  }
+
   // Remember the resolved wiki host so audits don't need the subdomain cache.
+  // formatWikiHost keeps the hub `#Page` suffix (followup A2 canonical form).
   if (config.fandomWiki && !media.wikiHost) {
-    const host = `${config.fandomWiki.split("#")[0].trim()}.fandom.com`;
     await prisma.media.update({
       where: { id: media.id },
-      data: { wikiHost: host, wikiLicense: "CC-BY-SA-3.0" },
+      data: { wikiHost: formatWikiHost(config.fandomWiki), wikiLicense: "CC-BY-SA-3.0" },
     });
   }
 
@@ -244,7 +255,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     const candidates = await prisma.character.findMany({
       where: {
         mediaId: media.id,
-        ...(options.resume ? { descriptions: { none: {} } } : {}),
+        ...(options.resume || options.onlyMissingLore ? { descriptions: { none: {} } } : {}),
       },
       orderBy: [{ introducedAtChapter: "asc" }, { name: "asc" }],
       take: autoLimit,
@@ -596,6 +607,7 @@ async function main() {
   const attemptsArg = args.find((a) => a.startsWith("--max-llm-attempts="));
   const maxLlmAttempts = attemptsArg ? Math.max(0, parseInt(attemptsArg.split("=")[1], 10) || 0) : undefined;
   const resume = args.includes("--resume");
+  const onlyMissingLore = args.includes("--only-missing-lore");
   const seriesArg = args.find((a) => a.startsWith("--series="));
   const seriesSlug = seriesArg ? seriesArg.split("=")[1].trim().toLowerCase() : null;
   const slugify = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -615,7 +627,24 @@ async function main() {
     configs = configs.filter((c) => slugify(c.title) === seriesSlug || String(c.anilistId) === seriesSlug);
     console.log(`[SERIES] --series=${seriesSlug} → ${configs.length} seri cocok.`);
   }
-  if (resume && !targetId && !seriesSlug) {
+  if (onlyMissingLore && !targetId && !seriesSlug) {
+    // Followup C1: breadth targeting — media with characters but zero
+    // descriptions, dedicated wiki first (same rank order as --resume).
+    const targetIds: string[] = [];
+    for (const c of configs) {
+      const m = await prisma.media.findUnique({ where: { anilistId: c.anilistId }, select: { id: true } });
+      if (!m) continue;
+      const [charCount, descCount] = await Promise.all([
+        prisma.character.count({ where: { mediaId: m.id } }),
+        prisma.characterDescription.count({ where: { character: { mediaId: m.id } } }),
+      ]);
+      if (charCount > 0 && descCount === 0) targetIds.push(String(c.anilistId));
+    }
+    const keep = new Set(targetIds);
+    configs = configs.filter((c) => keep.has(String(c.anilistId)));
+    console.log(`[ONLY-MISSING-LORE] ${configs.length} seri kandidat (karakter>0, deskripsi=0).`);
+  }
+  if ((resume || onlyMissingLore) && !targetId && !seriesSlug) {
     // Pilot order: dedicated Fandom wiki first (real wikitext → grounded
     // extraction), hub-page targets next, no-wiki last (synthesis only).
     const rank = (w: string) => (!w ? 2 : w.includes("#") ? 1 : 0);
@@ -628,7 +657,7 @@ async function main() {
   for (const config of configs) {
     if (targetId && config.anilistId !== targetId) continue;
     if (budget.exhausted) break;
-    await enrichMedia(config, { resume, maxLlmCalls, maxLlmAttempts, budget });
+    await enrichMedia(config, { resume, onlyMissingLore, maxLlmCalls, maxLlmAttempts, budget });
   }
   const attemptsTotal = budget.attempts ?? 0;
   const ratio = budget.calls > 0 ? (attemptsTotal / budget.calls).toFixed(2) : "0.00";

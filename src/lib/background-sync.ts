@@ -23,6 +23,7 @@ import {
   parseDebutFromWikitext,
   parseLastAppearanceFromWikitext,
   fetchCharacterTimeline,
+  formatWikiHost,
   type WikiRelation,
 } from "./fandom";
 import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter } from "./gemini";
@@ -104,6 +105,15 @@ const control = shared.control;
 
 function isRunActive(runId: number): boolean {
   return runId === control.activeRunId && !control.cancelRequested;
+}
+
+/**
+ * Purge guard (followup A1): never delete the existing cast when every
+ * source returned an empty cast for this run. One transient AniList/Fandom
+ * failure must not cascade-delete a series' roster + lore.
+ */
+export function shouldPurgeStaleCast(toSyncCount: number, staleCount: number): boolean {
+  return toSyncCount > 0 && staleCount > 0;
 }
 
 function addLog(msg: string) {
@@ -306,12 +316,12 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
       if (wikiSubdomain) {
         addLog(`Fandom wiki: "${wikiSubdomain}" untuk ${anilistDetail.title}`);
         // Persist resolved host (plan 1.2) so audits need no cache file.
-        // Only where null; hub targets keep the `sub#Page` form so audits
+        // Only where null; hub targets keep the `host#Page` form so audits
         // can still tell dedicated from hub without the cache file.
         await prisma.media.updateMany({
           where: { id: media.id, wikiHost: null },
           data: {
-            wikiHost: `${wikiSubdomain.trim()}.fandom.com`,
+            wikiHost: formatWikiHost(wikiSubdomain),
             wikiLicense: "CC-BY-SA-3.0",
           },
         });
@@ -386,6 +396,9 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
 
       // Fallback: no Fandom wiki (or it yielded no cast) → Wikipedia / Kitsu.
       // This is what lets licensed manhwa and small manga still get a cast.
+      // Bangumi is wired ONLY for media with zero existing characters
+      // (followup B1): its names are native-script, so letting it seed a
+      // populated roster would duplicate the Latin cast. Never global.
       if (charactersToSync.length === 0) {
         try {
           const altRoster = await fetchAltCharacterRoster(
@@ -393,7 +406,10 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
             mediaTitleForms(anilistDetail),
             anilistDetail.countryOfOrigin === "KR" ? "MANHWA" : "MANGA",
             40,
-            { mediaCharCount: staleIdsBefore.size },
+            {
+              mediaCharCount: staleIdsBefore.size,
+              ...(staleIdsBefore.size === 0 ? { sources: ["bangumi"] as const } : {}),
+            },
           );
           if (altRoster.length > 0) {
             addLog(`Sumber alternatif: ditemukan ${altRoster.length} karakter untuk ${anilistDetail.title}.`);
@@ -658,8 +674,10 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
       // Purge rows no current source backs (mis-resolved wiki leftovers, cast
       // removals). Their lore (descriptions/statuses/memberships/relations)
       // cascades with them, so no foreign-series data survives a re-sync.
+      // Guard (A1): an empty cast from every source is treated as a source
+      // failure, not as "series has no characters" — keep the old roster.
       const staleIds = Array.from(staleIdsBefore);
-      if (staleIds.length > 0) {
+      if (shouldPurgeStaleCast(charactersToSync.length, staleIds.length)) {
         const staleNames = (
           await prisma.character.findMany({
             where: { id: { in: staleIds } },
@@ -668,6 +686,8 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
         ).map((c) => c.name);
         await prisma.character.deleteMany({ where: { id: { in: staleIds } } });
         addLog(`Membersihkan ${staleIds.length} karakter usang dari ${anilistDetail.title}: ${staleNames.slice(0, 8).join(", ")}${staleNames.length > 8 ? ", …" : ""}`);
+      } else if (staleIds.length > 0) {
+        addLog(`[PURGE-SKIP] ${anilistDetail.title}: cast kosong dari semua sumber, ${staleIds.length} karakter dipertahankan untuk review`);
       }
 
       // Align existing relationships so no edge appears before both endpoints debuted.
@@ -837,7 +857,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
         await prisma.media.updateMany({
           where: { id: media.id, wikiHost: null },
           data: {
-            wikiHost: `${wikiSubdomain.trim()}.fandom.com`,
+            wikiHost: formatWikiHost(wikiSubdomain),
             wikiLicense: "CC-BY-SA-3.0",
           },
         });

@@ -22,7 +22,12 @@ const FANDOM_CACHE_TTL = 12 * 60 * 60 * 1000; // 12 hours
 export function parseWikiTarget(target: string): { subdomain: string; pageTitle?: string } {
   if (!target) return { subdomain: "" };
   const [subdomain, ...rest] = target.split("#");
-  const pageTitle = rest.length > 0 ? rest.join("#").trim() : undefined;
+  const pageTitleRaw = rest.length > 0 ? rest.join("#").trim() : undefined;
+  // Repair legacy broken hub form "sub#Page.fandom.com" (pageTitle polluted
+  // with the host suffix): strip a trailing ".fandom.com" from the page too.
+  const pageTitle = pageTitleRaw?.toLowerCase().endsWith(".fandom.com")
+    ? pageTitleRaw.slice(0, pageTitleRaw.length - ".fandom.com".length)
+    : pageTitleRaw;
   const raw = (subdomain || "").trim();
   const FANDOM_SUFFIX = ".fandom.com";
   const clean = raw.toLowerCase().endsWith(FANDOM_SUFFIX)
@@ -56,7 +61,9 @@ export function isValidWikiTarget(target: string): boolean {
  * a conservative hostname charset so it can never inject ports/paths.
  */
 export function apiUrlForHost(host: string): string {
-  const clean = (host || "").trim().toLowerCase();
+  // Stored wikiHost may carry a hub fragment ("sub.fandom.com#Page"); the API
+  // endpoint is always the bare host.
+  const clean = (host || "").trim().toLowerCase().split("#")[0];
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(clean)) {
     throw new Error(`Invalid wiki host: "${host}"`);
   }
@@ -75,6 +82,21 @@ export function apiUrl(wikiSubdomain: string): string {
     throw new Error(`Invalid Fandom wiki subdomain: "${subdomain}"`);
   }
   return apiUrlForHost(`${subdomain}.fandom.com`);
+}
+
+/**
+ * Canonical stored wikiHost for a resolved wiki target: bare host first,
+ * hub page after `#` — e.g. "koreanwebtoons#Solo_Leveling" →
+ * "koreanwebtoons.fandom.com#Solo_Leveling". The `#Page` suffix is kept so
+ * audits can tell hub from dedicated without the cache file; apiUrl() and
+ * apiUrlForHost() strip it when querying. (Followup A2: the old code stored
+ * `${target}.fandom.com`, producing the invalid "sub#Page.fandom.com".)
+ */
+export function formatWikiHost(target: string): string {
+  const { subdomain, pageTitle } = parseWikiTarget(target);
+  if (!subdomain) return "";
+  const host = subdomain.includes(".") ? subdomain : `${subdomain}.fandom.com`;
+  return pageTitle ? `${host}#${pageTitle}` : host;
 }
 
 /** Path to persistent wiki subdomain cache file. */
@@ -2080,7 +2102,7 @@ async function fetchHubWikiCharacters(
 
   function add(name: string, imageUrl = "") {
     if (!name) return;
-    const clean = name.replace(/['\[\]]/g, "").trim();
+    const clean = name.replace(/['\[\]]/g, "").replace(/\s+/g, " ").trim();
     if (!isCharacterTitle(clean)) return;
     const lower = clean.toLowerCase();
     if (seen.has(lower)) return;
@@ -2089,14 +2111,27 @@ async function fetchHubWikiCharacters(
   }
 
   const cleanTitle = pageTitle.replace(/_/g, " ");
+  // Hub pages often carry a parenthetical disambiguator
+  // ("Becoming the Monarch (Novel)"); categories usually use the bare base.
+  const baseTitle = cleanTitle.replace(/\s*\([^)]*\)\s*$/, "").trim();
   const categoryCandidates = [
-    `Category:${pageTitle}`,
-    `Category:${cleanTitle}`,
-    `Category:${pageTitle}_Characters`,
-    `Category:${cleanTitle} Characters`,
+    ...new Set([
+      `Category:${pageTitle}`,
+      `Category:${cleanTitle}`,
+      `Category:${pageTitle}_Characters`,
+      `Category:${cleanTitle} Characters`,
+      ...(baseTitle && baseTitle !== cleanTitle
+        ? [
+            `Category:${baseTitle}`,
+            `Category:${baseTitle} Characters`,
+            `Category:${baseTitle.replace(/ /g, "_")}_Characters`,
+          ]
+        : []),
+    ]),
   ];
 
   for (const cat of categoryCandidates) {
+    const beforeCount = results.length;
     try {
       const params = new URLSearchParams({
         action: "query",
@@ -2129,8 +2164,13 @@ async function fetchHubWikiCharacters(
           const img = p.thumbnail?.source || p.original?.source || "";
           add(title, img);
         }
+      } else {
+        console.warn(`[HubWiki] ${subdomain}#${pageTitle} kandidat ${cat}: HTTP ${res.status}`);
       }
-    } catch {}
+    } catch (e) {
+      console.warn(`[HubWiki] ${subdomain}#${pageTitle} kandidat ${cat}: gagal (${e instanceof Error ? e.message : String(e)})`);
+    }
+    console.log(`[HubWiki] ${subdomain}#${pageTitle} kandidat ${cat}: +${results.length - beforeCount} (total ${results.length})`);
   }
 
   try {
@@ -2140,6 +2180,9 @@ async function fetchHubWikiCharacters(
       for (const c of extracted) {
         add(c.name, c.imageUrl);
       }
+      console.log(`[HubWiki] ${subdomain}#${pageTitle} wikitext halaman seri: +${extracted.length} kandidat (total ${results.length})`);
+    } else {
+      console.log(`[HubWiki] ${subdomain}#${pageTitle} wikitext halaman seri: kosong/tidak ditemukan`);
     }
   } catch {}
 
