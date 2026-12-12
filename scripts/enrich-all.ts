@@ -15,11 +15,10 @@ import { fetchMediaDetail } from "../src/lib/anilist";
 import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage } from "../src/lib/fandom";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
-import { parseCharacterWikitext, type GeminiParsedCharacter, getGeminiModels, normalizeGeminiOutput, getLlmRequestAttempts, noteLlmAttempt, resetLlmRequestAttempts, setLlmAttemptLimit } from "../src/lib/gemini";
+import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit } from "../src/lib/gemini";
 import { resolveCharacterName } from "../src/lib/name-resolution";
 import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
 import { validateTemporalBounds } from "../src/lib/temporal";
-import { GoogleGenAI } from "@google/genai";
 import { FACTION_COLORS, hashString, buildSeriesConfigs, type SeriesMapping } from "./series-config";
 
 
@@ -33,15 +32,6 @@ async function synthesizeLoreViaGemini(
   totalChapters: number,
   allKnownCharacters: string[]
 ): Promise<GeminiParsedCharacter> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  const groqApiKey = process.env.GROQ_API_KEY;
-
-  // Groq model chain: comma-separated in GROQ_MODEL, tried in order.
-  const groqModels = (process.env.GROQ_MODEL || "openai/gpt-oss-120b,llama-3.3-70b-versatile")
-    .split(",")
-    .map((m) => m.trim())
-    .filter(Boolean);
-
   const prompt = `You are an expert anime/manga/manhwa lore archivist.
 Provide accurate, lore-grounded structured character data for:
 Character: "${characterName}" from the series "${seriesTitle}" (Total chapters: ${totalChapters}).
@@ -70,80 +60,18 @@ REQUIREMENTS:
   "relationships": [{ "targetName": "<string>", "relationType": "<string>", "validFrom": <number>, "validUntil": <number|null>, "isSensitive": <boolean> }],
   "factions": [{ "factionName": "<string>", "validFrom": <number>, "validUntil": <number|null>, "isSensitive": <boolean> }]
 }`;
-
-  if (apiKey) {
-    const ai = new GoogleGenAI({ apiKey });
-    const models = getGeminiModels();
-    for (const model of models) {
-      try {
-        noteLlmAttempt();
-        const res = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: { temperature: 0.2 },
-        });
-        const text = (res.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-        const parsed = JSON.parse(text);
-        return normalizeGeminiOutput(parsed, totalChapters);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[Gemini-Synth] Model ${model} gagal: ${msg}. Lanjut ke model berikut...`);
-        if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
-          await new Promise((r) => setTimeout(r, 2000));
-        }
-      }
-    }
+  // Provider chain from /admin/settings (DB) — same dispatcher as wikitext
+  // parsing; env vars are only the no-DB-row fallback inside ai-config.
+  try {
+    return await parsePromptWithProviders(
+      "You are an expert anime/manga lore archivist. Output valid JSON matching the schema.",
+      prompt,
+      totalChapters,
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Semua provider LLM gagal untuk sintesis ${characterName}: ${msg}`);
   }
-
-  // Groq model chain: try each model in order; continue on non-OK or error
-  // (covers decommissioned models as well as rate limits).
-  if (groqApiKey) {
-    for (const groqModel of groqModels) {
-      try {
-        console.log(`[Groq-Synth] Mencoba Groq (${groqModel}) untuk sintesis lore ${characterName}...`);
-        noteLlmAttempt();
-        const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${groqApiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: groqModel,
-            messages: [
-              { role: "system", content: "You are an expert anime/manga lore archivist. Output valid JSON matching the schema." },
-              { role: "user", content: prompt },
-            ],
-            response_format: { type: "json_object" },
-            temperature: 0.2,
-          }),
-        });
-
-        if (groqRes.ok) {
-          const data = await groqRes.json();
-          const content = data.choices?.[0]?.message?.content || "{}";
-          const parsed = JSON.parse(content);
-          return normalizeGeminiOutput(parsed, totalChapters);
-        }
-
-        if (groqRes.status === 429) {
-          const errJson = await groqRes.json().catch(() => ({}));
-          const waitMatch = errJson?.error?.message?.match(/in (\d+(?:\.\d+)?s)/);
-          const waitSec = waitMatch ? Math.ceil(parseFloat(waitMatch[1])) + 2 : 15;
-          console.log(`[Groq-Synth] Model ${groqModel} rate-limited. Menunggu ${waitSec} detik...`);
-          await new Promise((r) => setTimeout(r, waitSec * 1000));
-          continue;
-        }
-
-        console.warn(`[Groq-Synth] Model ${groqModel} gagal (HTTP ${groqRes.status}). Lanjut ke model berikut...`);
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : String(e);
-        console.warn(`[Groq-Synth] Model ${groqModel} error: ${msg}. Lanjut ke model berikut...`);
-      }
-    }
-  }
-
-  throw new Error(`Semua provider LLM gagal untuk sintesis ${characterName}`);
 }
 
 /**

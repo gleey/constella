@@ -8,34 +8,10 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { getAiProviders, getExtractionSettings, type ExtractionSettings } from "@/lib/ai-config";
 
-// Model default list prioritizing active high-throughput models in 2026
-export function getGeminiModels(): string[] {
-  const envModel = process.env.GEMINI_MODEL || "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite,gemini-3-flash-preview";
-  return envModel
-    .split(",")
-    .map((m) => m.trim())
-    .filter(Boolean);
-}
+// ponytail: env-based model getters (getGeminiModels etc.) deleted — all LLM
+// paths now go through getAiProviders() (DB /admin/settings, env fallback
+// inside ai-config). Dead sync getters invited env-bypass regressions.
 
-// Groq model chain: comma-separated in GROQ_MODEL, tried in order.
-// If the first model is decommissioned / errors, the next one is attempted.
-export function getGroqModels(): string[] {
-  const envModel = process.env.GROQ_MODEL || "openai/gpt-oss-120b,llama-3.3-70b-versatile";
-  return envModel
-    .split(",")
-    .map((m) => m.trim())
-    .filter(Boolean);
-}
-
-// Gemma models via Gemini API (Order 4 fallback, using same GEMINI_API_KEY).
-// Automatically strips "gemini/" or "models/" prefixes if present.
-export function getGemmaModels(): string[] {
-  const envModel = process.env.GEMMA_MODEL || "gemini/gemma-4-31b-it, gemini/gemma-4-26b-a4b-it";
-  return envModel
-    .split(",")
-    .map((m) => m.trim())
-    .filter(Boolean);
-}
 
 export interface GeminiParsedCharacter {
   introducedAtChapter: number;
@@ -637,4 +613,92 @@ ${wikitext}`;
   }
 
   throw new Error(`Semua provider LLM (${providers.map((p) => p.label).join(", ")}) gagal. Error terakhir: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
+}
+
+/**
+ * Run a caller-built prompt through the same admin-configured provider chain
+ * (DB AiProviderConfig via getAiProviders, env fallback) as
+ * parseCharacterWikitext. Used by lore-synthesis fallbacks, which previously
+ * read GEMINI_API_KEY/GROQ_API_KEY from env directly and ignored every other
+ * provider configured in /admin/settings. Attempts count via noteLlmAttempt;
+ * empty completions fail over to the next model, never fabricated.
+ */
+export async function parsePromptWithProviders(
+  systemPrompt: string,
+  userPrompt: string,
+  totalChapters: number,
+): Promise<GeminiParsedCharacter> {
+  const providers = (await getAiProviders()).filter((p) => p.enabled && p.apiKey && p.models.length > 0);
+  if (providers.length === 0) {
+    throw new Error("Tidak ada AI provider aktif berkunci. Atur di /admin/settings atau env (GEMINI_API_KEY/GROQ_API_KEY/OPENROUTER_API_KEY).");
+  }
+  const settings = await getExtractionSettings();
+  const stripFences = (t: string) =>
+    t.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+
+  let lastError: unknown;
+  for (const provider of providers) {
+    for (const rawModel of provider.models) {
+      const model = rawModel.replace(/^(gemini\/|models\/)/, "");
+      try {
+        noteLlmAttempt();
+        let text: string;
+        if (provider.kind === "gemini") {
+          const ai = new GoogleGenAI({ apiKey: provider.apiKey! });
+          const timeoutMs = settings.geminiTimeoutSec * 1000;
+          const genPromise = ai.models.generateContent({
+            model,
+            contents: userPrompt,
+            config: {
+              systemInstruction: systemPrompt,
+              temperature: settings.temperature,
+              maxOutputTokens: settings.maxTokens,
+              responseMimeType: "application/json",
+            },
+          });
+          const res = await Promise.race([
+            genPromise,
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error(`Gemini timeout (${timeoutMs}ms)`)), timeoutMs),
+            ),
+          ]);
+          text = stripFences(res.text ?? "");
+        } else {
+          const baseUrl = provider.baseUrl || "https://api.groq.com/openai/v1";
+          const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userPrompt },
+              ],
+              response_format: { type: "json_object" },
+              temperature: settings.temperature,
+              max_tokens: settings.maxTokens,
+            }),
+            signal: AbortSignal.timeout(settings.requestTimeoutSec * 1000),
+          });
+          if (!response.ok) {
+            const errText = await response.text().catch(() => "");
+            throw new Error(`${provider.label} API error (${response.status}) on ${model}: ${errText}`);
+          }
+          const data = await response.json();
+          const rawContent = data.choices?.[0]?.message?.content;
+          text = typeof rawContent === "string" ? stripFences(rawContent) : "";
+        }
+        if (!text) throw new Error(`${provider.label} returned empty content on ${model}`);
+        return normalizeGeminiOutput(JSON.parse(text), totalChapters);
+      } catch (err: unknown) {
+        // Attempt-budget exhaustion is not a model failure: stop immediately.
+        if (err instanceof Error && err.message.startsWith("LLM attempt budget exhausted")) throw err;
+        console.warn(`[Synth:${provider.label}] Model ${model} gagal: ${errMsg(err)}. Lanjut ke model/provider berikutnya...`);
+        lastError = err;
+      }
+    }
+  }
+  throw new Error(
+    `Semua provider LLM (${providers.map((p) => p.label).join(", ")}) gagal. Error terakhir: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+  );
 }

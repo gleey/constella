@@ -25,8 +25,8 @@ import {
   fetchCharacterTimeline,
   type WikiRelation,
 } from "./fandom";
-import { parseCharacterWikitext, type GeminiParsedCharacter, normalizeGeminiOutput, getGeminiModels } from "./gemini";
-import { getAiProviders, getExtractionSettings } from "./ai-config";
+import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter } from "./gemini";
+import { getExtractionSettings } from "./ai-config";
 import { resolveCharacterName, resolveNames } from "./name-resolution";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "./alt-sources";
 import { normalizeName, shouldMergeCharacters, canonicalizeName } from "./name-dedupe";
@@ -37,7 +37,6 @@ import { resolveTotalChapters } from "./chapter-count";
 import { acquireSyncLock, SYNC_LOCKS } from "./sync-lock";
 import { recordProvenance, type ProvenanceSource } from "./provenance";
 import { isBrokenImageUrl } from "./auto-sync";
-import { GoogleGenAI } from "@google/genai";
 
 // ---------------------------------------------------------------------------
 // State
@@ -719,16 +718,6 @@ async function synthesizeLoreFallback(
   totalChapters: number,
   allKnownCharacters: string[]
 ): Promise<GeminiParsedCharacter> {
-  // Provider chain from /admin/settings (DB), env fallback — same source as ingest.
-  const settings = await getExtractionSettings();
-  const aiProviders = await getAiProviders();
-  const geminiProvider = aiProviders.find((p) => p.key === "gemini" && p.enabled);
-  const groqProvider = aiProviders.find((p) => p.key === "groq" && p.enabled);
-  const apiKey = geminiProvider?.apiKey ?? null;
-  const groqApiKey = groqProvider?.apiKey ?? null;
-  const groqModels = groqProvider?.models ?? [];
-  const groqBaseUrl = groqProvider?.baseUrl || "https://api.groq.com/openai/v1";
-
   const prompt = `You are an expert anime/manga/manhwa lore archivist.
 Provide accurate, lore-grounded structured character data for:
 Character: "${characterName}" from the series "${seriesTitle}" (Total chapters: ${totalChapters}).
@@ -757,93 +746,18 @@ REQUIREMENTS:
   "relationships": [{ "targetName": "<string>", "relationType": "<string>", "validFrom": <number>, "validUntil": <number|null>, "isSensitive": <boolean> }],
   "factions": [{ "factionName": "<string>", "validFrom": <number>, "validUntil": <number|null>, "isSensitive": <boolean> }]
 }`;
-
-  if (apiKey) {
-    const ai = new GoogleGenAI({ apiKey });
-    let synthTimeouts = 0;
-    for (const model of geminiProvider?.models ?? getGeminiModels()) {
-      try {
-        const timeoutMs = settings.geminiTimeoutSec * 1000;
-        const genPromise = ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: { temperature: settings.temperature, maxOutputTokens: settings.maxTokens },
-        });
-        const res = await Promise.race([
-          genPromise,
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error(`Gemini timeout (${timeoutMs}ms)`)), timeoutMs)
-          ),
-        ]);
-        const text = (res.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-        const parsed = JSON.parse(text);
-        return normalizeGeminiOutput(parsed, totalChapters);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[Gemini-Synth] Model ${model} gagal: ${msg}. Lanjut ke model berikutnya...`);
-        // Try the remaining Gemini models before leaving the provider: quota
-        // and timeouts are usually per model, not account-wide.
-        if (msg.includes("timeout") || msg.includes("ETIMEDOUT")) {
-          synthTimeouts += 1;
-          if (synthTimeouts >= 3) {
-            console.log(`[Gemini-Synth] 3 model timeout berturut-turut. Beralih ke Groq fallback...`);
-            break;
-          }
-        }
-      }
-    }
+  // Provider chain from /admin/settings (DB) — same dispatcher as wikitext
+  // parsing; env vars are only the no-DB-row fallback inside ai-config.
+  try {
+    return await parsePromptWithProviders(
+      "You are an expert anime/manga lore archivist. Output valid JSON matching the schema.",
+      prompt,
+      totalChapters,
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Semua provider LLM gagal untuk sintesis ${characterName}: ${msg}`);
   }
-
-  // Groq model chain: try each model in order; continue on non-OK or error
-  // (covers decommissioned models as well as rate limits).
-  if (groqApiKey) {
-    for (const groqModel of groqModels) {
-      try {
-        const groqRes = await fetch(`${groqBaseUrl.replace(/\/+$/, "")}/chat/completions`, {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${groqApiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: groqModel,
-            messages: [
-              { role: "system", content: "You are an expert anime/manga lore archivist. Return valid JSON only." },
-              { role: "user", content: prompt },
-            ],
-            response_format: { type: "json_object" },
-            temperature: settings.temperature,
-            max_tokens: settings.maxTokens,
-          }),
-          // Previously unbounded: a hung Groq call stalled the whole sync run.
-          signal: AbortSignal.timeout(settings.requestTimeoutSec * 1000),
-        });
-
-        if (groqRes.ok) {
-          const data = await groqRes.json();
-          const content = data.choices?.[0]?.message?.content || "{}";
-          const parsed = JSON.parse(content);
-          return normalizeGeminiOutput(parsed, totalChapters);
-        }
-
-        if (groqRes.status === 429) {
-          const errJson = await groqRes.json().catch(() => ({}));
-          const waitMatch = errJson?.error?.message?.match(/in (\d+(?:\.\d+)?s)/);
-          const waitSec = waitMatch ? Math.ceil(parseFloat(waitMatch[1])) + 2 : 15;
-          console.log(`[Groq-Synth] Model ${groqModel} rate-limited. Menunggu ${waitSec} detik...`);
-          await new Promise((r) => setTimeout(r, waitSec * 1000));
-          continue;
-        }
-
-        console.warn(`[Groq-Synth] Model ${groqModel} gagal (HTTP ${groqRes.status}). Lanjut ke model berikut...`);
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : String(e);
-        console.warn(`[Groq-Synth] Model ${groqModel} error: ${msg}. Lanjut ke model berikut...`);
-      }
-    }
-  }
-
-  throw new Error(`Semua provider LLM gagal untuk sintesis ${characterName}`);
 }
 
 /**
