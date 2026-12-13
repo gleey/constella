@@ -171,11 +171,16 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     // Upsert all characters from AniList to ensure images and aliases are accurate.
     // Names are normalized first: AniList returns e.g. "Noritoshi  Kamo" /
     // "Bang " — exact-name lookup missed the clean row and created a duplicate.
+    // Exact-tier resolver fallback covers name-order variants ("Aoi Akane"
+    // vs existing "Akane Aoi") the same way.
+    const knownChars = await prisma.character.findMany({ where: { mediaId: media.id } });
     for (const c of anilistDetail.characters) {
       const cleanName = normalizeName(c.name);
-      const existing = await prisma.character.findFirst({
-        where: { mediaId: media.id, name: cleanName },
-      });
+      let existing = knownChars.find((x) => x.name === cleanName);
+      if (!existing) {
+        const m = resolveCharacterMatch(cleanName, knownChars);
+        if (m) existing = knownChars.find((x) => x.id === m.id);
+      }
 
       if (existing) {
         // Update image if existing has placeholder
@@ -197,6 +202,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           },
         });
         await recordProvenance(created.id, "anilist", "roster");
+        knownChars.push(created);
       }
     }
   } catch (err: unknown) {
