@@ -390,10 +390,10 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
       // "target" is emitted by some models as a plain string, others as a
       // nested { name } object — both previously fell into the empty-name
       // filter and cost every relationship.
-      const rawTarget = r.targetName || r.characterName || r.target || r.name || r.character || r.relatedCharacter || "";
+      const rawTarget = r.targetName || r.targetCharacter || r.characterName || r.target || r.name || r.character || r.relatedCharacter || "";
       const targetRecord = rawTarget && typeof rawTarget === "object" ? asRecord(rawTarget) : null;
       const targetName = String(
-        targetRecord ? targetRecord.targetName || targetRecord.characterName || targetRecord.name || "" : rawTarget,
+        targetRecord ? targetRecord.targetName || targetRecord.targetCharacter || targetRecord.characterName || targetRecord.character || targetRecord.name || "" : rawTarget,
       ).trim();
       let relationType = String(r.relationType || r.type || r.relation || "Ally").trim();
       if (/^(?:mysterious|unrevealed)$/i.test(relationType)) relationType = "Unknown";

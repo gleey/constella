@@ -37,6 +37,21 @@ async function main() {
     ["Go Gunhee", "Woo Jinchul", "Park Heejin"],
   );
 
+  // "targetCharacter" alias (laguna-style): plain string and nested forms.
+  const targetCharacterAliased = normalizeGeminiOutput(
+    {
+      relationships: [
+        { targetCharacter: "Beru", relationType: "Subordinate", validFrom: 80 },
+        { target: { targetCharacter: "Igris" }, relationType: "Subordinate" },
+      ],
+    },
+    100,
+  );
+  assert.deepEqual(
+    targetCharacterAliased.relationships.map((r) => r.targetName),
+    ["Beru", "Igris"],
+  );
+
   // Empty OpenAI-compatible completions must fail over to the next model,
   // never normalize into the fabricated stub description.
   const realFetch = globalThis.fetch;
