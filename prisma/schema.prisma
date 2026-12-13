@@ -114,6 +114,9 @@ model Relationship {
   validFrom         Int
   validUntil        Int?
   isSensitive       Boolean   @default(true)
+  // Integrity plan 2.3: without this, batch-written relations could not be
+  // isolated for rollback. Rows predating the migration carry migration time.
+  createdAt         DateTime  @default(now())
 
   @@index([mediaId, validFrom, validUntil])
 }

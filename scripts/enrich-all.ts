@@ -7,7 +7,7 @@
  *  4. Name Resolution & Direct Publishing to PostgreSQL.
  *
  * Usage:
- *  npx tsx -r dotenv/config scripts/enrich-all.ts [--mediaId=<id>] [--series=<slug>] [--resume] [--only-missing-lore] [--max-llm-calls=N]
+ *  npx tsx -r dotenv/config scripts/enrich-all.ts [--mediaId=<id>] [--series=<slug>] [--resume] [--only-missing-lore] [--max-llm-calls=N] [--rewrite]
  */
 
 import { prisma } from "../src/lib/prisma";
@@ -16,7 +16,8 @@ import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitex
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
 import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit } from "../src/lib/gemini";
-import { resolveCharacterName } from "../src/lib/name-resolution";
+import { resolveCharacterMatch, EXACT_TIER_RULES, canonicalNameKey } from "../src/lib/name-resolution";
+import { acquireSyncLock, SYNC_LOCKS } from "../src/lib/sync-lock";
 import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
 import { validateTemporalBounds } from "../src/lib/temporal";
 import { FACTION_COLORS, hashString, buildSeriesConfigs, type SeriesMapping } from "./series-config";
@@ -92,6 +93,9 @@ export interface EnrichOptions {
    *  creates one object and passes it per series, so the cap bounds the whole
    *  run — not budget×series. `exhausted` lets callers stop between series. */
   budget?: LlmBudget;
+  /** Allow replacing existing descriptions/statuses (integrity plan 2.1).
+   *  Default: append-only — existing rows are never deleted. */
+  rewrite?: boolean;
 }
 
 export interface LlmBudget {
@@ -291,8 +295,21 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
 
   for (const charName of priorityNames) {
     console.log(`\n--- Memproses Karakter: ${charName} (${config.title}) ---`);
-    const dbChar = dbCharacters.find((c) => resolveCharacterName(charName, [c]) !== null) ||
-      dbCharacters.find((c) => c.name.toLowerCase().includes(charName.toLowerCase()));
+    // Resolve ONCE against the full roster (integrity plan 1.4). The old
+    // per-row `find(resolveCharacterName(name, [c]))` was first-match-wins:
+    // a fuzzy hit on an earlier row beat the exact row further down, so
+    // lore landed on the wrong character (37% of sampled batch rows).
+    const match = resolveCharacterMatch(charName, dbCharacters);
+    if (!match || !EXACT_TIER_RULES.has(match.rule)) {
+      console.log(
+        match
+          ? `[SKIP-FUZZY] ${charName} hanya cocok fuzzy (${match.rule}) — tidak menulis lore.`
+          : `[SKIP-AMBIGUOUS] ${charName} tidak cocok persis/kosong di roster (0 atau >1 kandidat).`,
+      );
+      skippedChars++;
+      continue;
+    }
+    const dbChar = dbCharacters.find((c) => c.id === match.id)!;
 
     if (!dbChar) {
       console.log(`[SKIP] Karakter ${charName} tidak ditemukan di database.`);
@@ -431,20 +448,39 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       await recordProvenance(dbChar.id, loreSource, "debut", { confidence: "roster-only" });
     }
 
-    // D. Upsert Descriptions
+    // D. Upsert Descriptions (append-only unless --rewrite, plan 2.1)
     if (parsed.descriptions && parsed.descriptions.length > 0) {
-      await prisma.characterDescription.deleteMany({ where: { characterId: dbChar.id } });
+      if (options.rewrite) {
+        await prisma.characterDescription.deleteMany({ where: { characterId: dbChar.id } });
+      }
+      const existingTexts = options.rewrite
+        ? new Set<string>()
+        : new Set(
+            (
+              await prisma.characterDescription.findMany({
+                where: { characterId: dbChar.id },
+                select: { text: true },
+              })
+            ).map((d) => d.text),
+          );
+      // Canonical identity keys of every OTHER character in this media
+      // (plan 1.5): the old literal startsWith missed "Lee Yeon-Hee …"
+      // vs name "Lee Yeon Hee" because of the hyphen.
+      const otherKeys = dbCharacters
+        .filter((o) => o.id !== dbChar.id)
+        .flatMap((o) => [o.name, ...o.aliases])
+        .map((s) => canonicalNameKey(s))
+        .filter((k) => k.length >= 4);
       let saved = 0;
       for (const desc of parsed.descriptions) {
         try {
           const vFrom = Math.max(1, desc.validFrom || introduced);
           const vUntil = desc.validUntil !== null && desc.validUntil > vFrom ? desc.validUntil : null;
-          // Guard against AI hallucination assigning another character's lore.
-          const startsWithOther = dbCharacters.some(o =>
-            o.id !== dbChar.id && desc.text.toLowerCase().startsWith(o.name.toLowerCase())
-          );
-          if (startsWithOther) {
-            console.log(`[DB] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain).`);
+          if (existingTexts.has(desc.text)) continue;
+          const headKey = canonicalNameKey(desc.text.slice(0, 80));
+          const ownerKey = otherKeys.find((k) => headKey.startsWith(k));
+          if (ownerKey) {
+            console.log(`[DB] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain: ${ownerKey}).`);
             continue;
           }
           validateTemporalBounds(vFrom, vUntil);
@@ -466,11 +502,18 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       console.log(`[DB] ${saved} fase deskripsi disimpan untuk ${dbChar.name}.`);
     }
 
-    // E. Upsert Statuses
+    // E. Upsert Statuses (append-only unless --rewrite, plan 2.1/2.2)
     if (parsed.statuses && parsed.statuses.length > 0) {
-      await prisma.characterStatus.deleteMany({ where: { characterId: dbChar.id } });
+      if (options.rewrite) {
+        await prisma.characterStatus.deleteMany({ where: { characterId: dbChar.id } });
+      }
+      // Plan 2.2: an "Unknown" status with zero descriptions behind it is
+      // evidence-free guesswork (observed pasted onto wrong-row characters).
+      const hasDesc =
+        (await prisma.characterDescription.count({ where: { characterId: dbChar.id } })) > 0;
       for (const st of parsed.statuses) {
         try {
+          if (!hasDesc && (st.status || "").toLowerCase() === "unknown") continue;
           const vFrom = Math.max(1, st.validFrom || introduced);
           const vUntil = st.validUntil !== null && st.validUntil > vFrom ? st.validUntil : null;
           validateTemporalBounds(vFrom, vUntil);
@@ -536,7 +579,11 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       for (const r of parsed.relationships) {
         if (!r.targetName || !r.relationType) continue;
 
-        const targetCharId = resolveCharacterName(r.targetName, dbCharacters);
+        // Plan 1.3/2.2: relationships are destructive writes — exact-tier
+        // matches only, never fuzzy guesses.
+        const relMatch = resolveCharacterMatch(r.targetName, dbCharacters);
+        const targetCharId =
+          relMatch && EXACT_TIER_RULES.has(relMatch.rule) ? relMatch.id : null;
         if (!targetCharId || targetCharId === dbChar.id) continue;
         const targetChar = dbCharacters.find((c) => c.id === targetCharId);
 
@@ -608,6 +655,7 @@ async function main() {
   const maxLlmAttempts = attemptsArg ? Math.max(0, parseInt(attemptsArg.split("=")[1], 10) || 0) : undefined;
   const resume = args.includes("--resume");
   const onlyMissingLore = args.includes("--only-missing-lore");
+  const rewrite = args.includes("--rewrite");
   const seriesArg = args.find((a) => a.startsWith("--series="));
   const seriesSlug = seriesArg ? seriesArg.split("=")[1].trim().toLowerCase() : null;
   const slugify = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -654,10 +702,21 @@ async function main() {
       .map(({ c }) => c);
   }
 
-  for (const config of configs) {
-    if (targetId && config.anilistId !== targetId) continue;
-    if (budget.exhausted) break;
-    await enrichMedia(config, { resume, onlyMissingLore, maxLlmCalls, maxLlmAttempts, budget });
+  // Plan 5.3: hold the LORE advisory lock so "lock bebas" actually means no
+  // lore sync is running, and the in-app daemon never writes concurrently.
+  const lock = await acquireSyncLock(SYNC_LOCKS.LORE);
+  if (!lock.acquired) {
+    console.error("[LOCK] LORE sync lock sedang dipegang proses lain. Batch dibatalkan.");
+    process.exit(2);
+  }
+  try {
+    for (const config of configs) {
+      if (targetId && config.anilistId !== targetId) continue;
+      if (budget.exhausted) break;
+      await enrichMedia(config, { resume, onlyMissingLore, maxLlmCalls, maxLlmAttempts, budget, rewrite });
+    }
+  } finally {
+    await lock.release();
   }
   const attemptsTotal = budget.attempts ?? 0;
   const ratio = budget.calls > 0 ? (attemptsTotal / budget.calls).toFixed(2) : "0.00";

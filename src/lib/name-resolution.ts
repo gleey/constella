@@ -35,6 +35,28 @@ function wordTokens(str: string): Set<string> {
   return new Set(tokens);
 }
 
+function splitWordTokens(str: string): Set<string> {
+  // Hyphens as separators: "Ho-Jae Lee" -> {ho, jae, lee}. Needed so
+  // token-set equality recognizes word-order variants across romanizations
+  // ("Lee Ho Jae" == "Ho-Jae Lee") that the joined tokenization misses.
+  const lowered = str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return new Set(lowered.split(/[\s\-_'’.\u2010-\u2015]+/).filter(Boolean));
+}
+
+function tokenSetsEqual(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const w of a) if (!b.has(w)) return false;
+  return true;
+}
+
+/** Punctuation/space-insensitive key, for identity guards over prose text. */
+export function canonicalNameKey(str: string): string {
+  return canonicalize(str);
+}
+
 export function levenshteinDistance(a: string, b: string): number {
   const m = a.length;
   const n = b.length;
@@ -52,132 +74,180 @@ export function levenshteinDistance(a: string, b: string): number {
   return dp[m][n];
 }
 
+export type NameMatchRule =
+  | "exact"
+  | "alias"
+  | "canonical"
+  | "token-set"
+  | "substring"
+  | "fuzzy";
+
+export interface CharacterMatch {
+  id: string;
+  rule: NameMatchRule;
+  score: number;
+}
+
+/** Rules strong enough to justify destructive writes (descriptions etc.). */
+export const EXACT_TIER_RULES: ReadonlySet<NameMatchRule> = new Set([
+  "exact",
+  "alias",
+  "canonical",
+  "token-set",
+]);
+
+const RULE_RANK: Record<NameMatchRule, number> = {
+  exact: 0,
+  alias: 1,
+  canonical: 2,
+  "token-set": 3,
+  substring: 4,
+  fuzzy: 5,
+};
+
+const RULE_SCORE: Record<NameMatchRule, number> = {
+  exact: 1,
+  alias: 0.98,
+  canonical: 0.95,
+  "token-set": 0.9,
+  substring: 0.7,
+  fuzzy: 0.6,
+};
+
 /**
- * Resolve a target name to a character ID.
- * Returns characterId if found, null otherwise.
+ * Token-fuzzy: EVERY token of the shorter name must match some token of the
+ * longer name (exact, or Levenshtein ≤2 for long tokens / ≤1 for short).
+ * Tokens < 3 chars never count. The previous "≥2 tokens matched" rule let
+ * two short look-alike tokens ("lee" + "hee"≈"lee") identify the wrong row.
+ */
+function tokenFuzzyMatch(targetWords: Set<string>, candWords: Set<string>): boolean {
+  const t = [...targetWords].filter((w) => w.length >= 3);
+  const c = [...candWords].filter((w) => w.length >= 3);
+  if (t.length === 0 || c.length === 0) return false;
+  const [shorter, longer] = t.length <= c.length ? [t, c] : [c, t];
+  return shorter.every((tw) =>
+    longer.some((cw) => {
+      if (cw === tw) return true;
+      const maxDist = Math.max(tw.length, cw.length) >= 6 ? 2 : 1;
+      return levenshteinDistance(tw, cw) <= maxDist;
+    }),
+  );
+}
+
+type Candidate = Pick<Character, "id" | "name" | "aliases">;
+
+/**
+ * Resolve a target name against a WHOLE roster in two passes:
+ *  1. exact-tier (name/alias exact, canonical, full token-set) — returned
+ *     only when exactly one character matches; multiple matches = ambiguous
+ *     = null (duplicate rows must be merged, not guessed between);
+ *  2. fuzzy-tier (containment, canonical/token Levenshtein) — only when
+ *     pass 1 found nothing, and only when exactly one character matches.
+ * Callers that write lore must reject non-exact-tier rules (plan §7.2).
+ */
+export function resolveCharacterMatch(
+  targetName: string,
+  characters: Candidate[],
+): CharacterMatch | null {
+  const needle = targetName.toLowerCase().trim();
+  if (!needle) return null;
+  const canonNeedle = canonicalize(needle);
+  if (!canonNeedle) return null;
+  const needleWords = wordTokens(needle);
+  const needleSplitWords = splitWordTokens(needle);
+
+  const tokenSetHit = (s: string) =>
+    needleWords.size > 1 &&
+    (tokenSetsEqual(needleWords, wordTokens(s)) ||
+      tokenSetsEqual(needleSplitWords, splitWordTokens(s)));
+
+  // Pass 1: exact tier over the full roster.
+  const exactHits = new Map<string, NameMatchRule>();
+  for (const c of characters) {
+    const lowerName = c.name.toLowerCase();
+    if (lowerName === needle) {
+      exactHits.set(c.id, "exact");
+      continue;
+    }
+    if (c.aliases.some((a) => a.toLowerCase() === needle)) {
+      const prev = exactHits.get(c.id);
+      if (!prev || RULE_RANK.alias < RULE_RANK[prev]) exactHits.set(c.id, "alias");
+      continue;
+    }
+    if (
+      canonicalize(c.name) === canonNeedle ||
+      c.aliases.some((a) => canonicalize(a) === canonNeedle)
+    ) {
+      const prev = exactHits.get(c.id);
+      if (!prev || RULE_RANK.canonical < RULE_RANK[prev]) exactHits.set(c.id, "canonical");
+      continue;
+    }
+    if (tokenSetHit(c.name) || c.aliases.some(tokenSetHit)) {
+      const prev = exactHits.get(c.id);
+      if (!prev || RULE_RANK["token-set"] < RULE_RANK[prev]) exactHits.set(c.id, "token-set");
+    }
+  }
+  if (exactHits.size === 1) {
+    const [id, rule] = [...exactHits.entries()][0];
+    return { id, rule, score: RULE_SCORE[rule] };
+  }
+  if (exactHits.size > 1) return null; // ambiguous: never guess between rows
+
+  // Pass 2: fuzzy tier, unique candidate only.
+  const fuzzyHits = new Map<string, NameMatchRule>();
+  const noteFuzzy = (id: string, rule: NameMatchRule) => {
+    const prev = fuzzyHits.get(id);
+    if (!prev || RULE_RANK[rule] < RULE_RANK[prev]) fuzzyHits.set(id, rule);
+  };
+  const checkFuzzy = (id: string, s: string) => {
+    const sCanon = canonicalize(s);
+    if (!sCanon) return;
+    if (
+      (sCanon.includes(canonNeedle) || canonNeedle.includes(sCanon)) &&
+      canonNeedle.length >= 4 &&
+      sCanon.length >= 4
+    ) {
+      noteFuzzy(id, "substring");
+      return;
+    }
+    const minLen = Math.min(sCanon.length, canonNeedle.length);
+    if (
+      minLen >= 6 &&
+      Math.abs(sCanon.length - canonNeedle.length) <= 3 &&
+      levenshteinDistance(sCanon, canonNeedle) <= 2
+    ) {
+      noteFuzzy(id, "fuzzy");
+      return;
+    }
+    // Joined tokens only: split-token fuzzy would let "song" (from Song-Gu)
+    // ≈ "gong" identify Du Gong — split variants are for exact token-set
+    // equality (pass 1) only.
+    if (tokenFuzzyMatch(needleWords, wordTokens(s))) {
+      noteFuzzy(id, "fuzzy");
+    }
+  };
+  for (const c of characters) {
+    checkFuzzy(c.id, c.name);
+    for (const alias of c.aliases) checkFuzzy(c.id, alias);
+  }
+  if (fuzzyHits.size === 1) {
+    const [id, rule] = [...fuzzyHits.entries()][0];
+    return { id, rule, score: RULE_SCORE[rule] };
+  }
+  return null;
+}
+
+/**
+ * Resolve a target name to a character ID (exact-tier rules only).
+ * Fuzzy/substring matches return null here so legacy callers cannot write
+ * lore onto a guessed row; use resolveCharacterMatch where the rule matters.
  */
 export function resolveCharacterName(
   targetName: string,
-  characters: Pick<Character, "id" | "name" | "aliases">[],
+  characters: Candidate[],
 ): string | null {
-  const needle = targetName.toLowerCase().trim();
-  const canonNeedle = canonicalize(needle);
-  const needleWords = wordTokens(needle);
-
-  // 1. Try exact name match first
-  for (const c of characters) {
-    if (c.name.toLowerCase() === needle) return c.id;
-  }
-
-  // 2. Try aliases exact match
-  for (const c of characters) {
-    for (const alias of c.aliases) {
-      if (alias.toLowerCase() === needle) return c.id;
-    }
-  }
-
-  // 3. Canonicalized match (handles "Dok-Ja Kim" vs "Dokja Kim" vs "DokjaKim")
-  for (const c of characters) {
-    if (canonicalize(c.name) === canonNeedle) return c.id;
-    for (const alias of c.aliases) {
-      if (canonicalize(alias) === canonNeedle) return c.id;
-    }
-  }
-
-  // 4. Token set equality (handles "Kim Dokja" vs "Dokja Kim")
-  for (const c of characters) {
-    const nameWords = wordTokens(c.name);
-    if (needleWords.size > 1 && nameWords.size === needleWords.size) {
-      let allMatch = true;
-      for (const w of needleWords) {
-        if (!nameWords.has(w)) {
-          allMatch = false;
-          break;
-        }
-      }
-      if (allMatch) return c.id;
-    }
-
-    // Check alias words
-    for (const alias of c.aliases) {
-      const aliasWords = wordTokens(alias);
-      if (needleWords.size > 1 && aliasWords.size === needleWords.size) {
-        let allMatch = true;
-        for (const w of needleWords) {
-          if (!aliasWords.has(w)) {
-            allMatch = false;
-            break;
-          }
-        }
-        if (allMatch) return c.id;
-      }
-    }
-  }
-
-  // 5. Substring / significant token containment
-  // e.g. "Yoo Joonghyuk" matches "Joong-Hyuk Yoo" or target "Jinwoo" matches "Sung Jinwoo"
-  for (const c of characters) {
-    const cCanon = canonicalize(c.name);
-    if (cCanon.includes(canonNeedle) || canonNeedle.includes(cCanon)) {
-      // Must be significant length (>= 4 chars) to avoid false positives on short tokens
-      if (canonNeedle.length >= 4 && cCanon.length >= 4) {
-        return c.id;
-      }
-    }
-    for (const alias of c.aliases) {
-      const aCanon = canonicalize(alias);
-      if (aCanon.includes(canonNeedle) || canonNeedle.includes(aCanon)) {
-        if (canonNeedle.length >= 4 && aCanon.length >= 4) {
-          return c.id;
-        }
-      }
-    }
-  }
-
-  // 6. Fuzzy Levenshtein & token-level fuzzy match
-  for (const c of characters) {
-    const cCanon = canonicalize(c.name);
-    if (Math.abs(cCanon.length - canonNeedle.length) <= 3) {
-      if (levenshteinDistance(cCanon, canonNeedle) <= 2) {
-        return c.id;
-      }
-    }
-    for (const alias of c.aliases) {
-      const aCanon = canonicalize(alias);
-      if (Math.abs(aCanon.length - canonNeedle.length) <= 3) {
-        if (levenshteinDistance(aCanon, canonNeedle) <= 2) {
-          return c.id;
-        }
-      }
-    }
-
-    // Token-level fuzzy (handles "Camus Morg" vs "Camyu Morgue", "Yenika" vs "Yennekar")
-    const checkTokenFuzzy = (targetWords: Set<string>, candWords: Set<string>) => {
-      if (targetWords.size === 0 || candWords.size === 0) return false;
-      const cArr = Array.from(candWords);
-      let matchedTokens = 0;
-      for (const tw of targetWords) {
-        const hasMatch = cArr.some((cw) => {
-          if (cw === tw) return true;
-          const maxDist = Math.max(tw.length, cw.length) >= 6 ? 3 : 2;
-          return levenshteinDistance(tw, cw) <= maxDist;
-        });
-        if (hasMatch) matchedTokens++;
-      }
-      return matchedTokens >= Math.min(targetWords.size, 2);
-    };
-
-    if (checkTokenFuzzy(needleWords, wordTokens(c.name))) {
-      return c.id;
-    }
-    for (const alias of c.aliases) {
-      if (checkTokenFuzzy(needleWords, wordTokens(alias))) {
-        return c.id;
-      }
-    }
-  }
-
-  return null;
+  const m = resolveCharacterMatch(targetName, characters);
+  return m && EXACT_TIER_RULES.has(m.rule) ? m.id : null;
 }
 
 /**

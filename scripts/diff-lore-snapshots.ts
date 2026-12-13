@@ -13,12 +13,14 @@ type Snapshot = {
   media?: Record<string, number>;
   characters?: Record<string, number>;
   duplicateNameGroups?: number;
+  integrity?: Record<string, number>;
 };
 
 function flatten(s: Snapshot): Record<string, number> {
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(s.media ?? {})) out[`media.${k}`] = v;
   for (const [k, v] of Object.entries(s.characters ?? {})) out[`characters.${k}`] = v;
+  for (const [k, v] of Object.entries(s.integrity ?? {})) out[`integrity.${k}`] = v;
   if (typeof s.duplicateNameGroups === "number") out.duplicateNameGroups = s.duplicateNameGroups;
   return out;
 }
@@ -46,6 +48,14 @@ function main() {
   console.log(`\nlore media: ${beforeIds.size} -> ${afterIds.size} (gained ${gained.length}, lost ${lost.length})`);
   if (gained.length) console.log(`gained: ${gained.join(", ")}`);
   if (lost.length) console.log(`lost: ${lost.join(", ")}`);
+
+  // Integrity plan 3.2: a rise in misattributed descriptions fails the diff.
+  const misBefore = before.integrity?.misattributedDescriptions;
+  const misAfter = after.integrity?.misattributedDescriptions;
+  if (typeof misBefore === "number" && typeof misAfter === "number" && misAfter > misBefore) {
+    console.error(`\nFAIL: misattributedDescriptions rose ${misBefore} -> ${misAfter}`);
+    process.exit(1);
+  }
 }
 
 main();

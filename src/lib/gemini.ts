@@ -24,12 +24,25 @@ import { getAiProviders, getExtractionSettings, type ExtractionSettings } from "
  * an undici Agent({ connect: { family: 4 } }) dispatcher if the `undici`
  * package is ever added as a dependency.
  */
+const NATIVE_FETCH = globalThis.fetch;
+
 function postJsonIPv4(
   url: string,
   headers: Record<string, string>,
   body: string,
   timeoutMs: number,
 ): Promise<Response> {
+  // Tests stub globalThis.fetch; honor the stub instead of silently making a
+  // real network call (provider-chain/gemini-normalize tests stubbed fetch
+  // before this helper existed and would otherwise hit real providers).
+  if (globalThis.fetch !== NATIVE_FETCH) {
+    return globalThis.fetch(url, {
+      method: "POST",
+      headers,
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  }
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const lib = u.protocol === "http:" ? http : https;

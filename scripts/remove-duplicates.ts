@@ -9,8 +9,10 @@
  *   npx tsx -r dotenv/config scripts/remove-duplicates.ts --apply
  */
 
+import fs from "node:fs";
 import { prisma } from "../src/lib/prisma";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
+import { canonicalNameKey } from "../src/lib/name-resolution";
 
 const LEGACY_DUPLICATES = [
   { anilistId: 85364, title: "One Punch Man (Webcomic)", keepAnilistId: 74347, requireEmpty: false },
@@ -43,8 +45,213 @@ const MERGE_PAIRS = [
 
 const normName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+// Integrity plan 4.1: romanization duplicates share a sorted token-set
+// ("Lee Ho Jae" == "Ho-Jae Lee" == "Im Hae Jin"/"Hae-Jin Im").
+const tokenSetKey = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .split(/[\s\-_'’.‐-―]+/)
+    .filter(Boolean)
+    .sort()
+    .join(" ");
+
+type MergeChar = {
+  id: string;
+  name: string;
+  aliases: string[];
+  imageUrl: string;
+  introducedAtChapter: number;
+  lastAppearanceChapter: number | null;
+  debutKnown: boolean;
+  isProtagonist: boolean;
+  _count: {
+    descriptions: number;
+    statuses: number;
+    factionMemberships: number;
+    sourceRelations: number;
+    targetRelations: number;
+  };
+};
+
+async function mergeDuplicateCharacters(apply: boolean) {
+  console.log(`=== Character romanization merge (${apply ? "APPLY" : "DRY RUN"}) ===`);
+  const all = (await prisma.character.findMany({
+    select: {
+      id: true, name: true, aliases: true, imageUrl: true,
+      introducedAtChapter: true, lastAppearanceChapter: true,
+      debutKnown: true, isProtagonist: true, mediaId: true,
+      media: { select: { title: true } },
+      _count: { select: { descriptions: true, statuses: true, factionMemberships: true, sourceRelations: true, targetRelations: true } },
+    },
+  })) as Array<MergeChar & { mediaId: string; media: { title: string } }>;
+
+  const groups = new Map<string, typeof all>();
+  for (const c of all) {
+    const k = `${c.mediaId}\u0000${tokenSetKey(c.name)}`;
+    const a = groups.get(k) ?? [];
+    a.push(c);
+    groups.set(k, a);
+  }
+  // Manual canonical pairs (verified same person, same AniList image):
+  // "Baeksan Ryu" vs "Baek-San Ryu" share canonicalNameKey but not token-set.
+  const MANUAL_CANONICAL = new Set(["The Boxer\0baeksanryu"]);
+  const canonGroups = new Map<string, typeof all>();
+  for (const c of all) {
+    const k = `${c.media.title}\0${canonicalNameKey(c.name)}`;
+    const a = canonGroups.get(k) ?? [];
+    a.push(c);
+    canonGroups.set(k, a);
+  }
+  for (const [k, members] of canonGroups) {
+    if (MANUAL_CANONICAL.has(k) && members.length > 1) {
+      groups.set(`manual\0${k}`, members);
+    }
+  }
+
+  const score = (c: MergeChar) =>
+    c._count.descriptions * 3 + c._count.statuses * 2 +
+    (c._count.sourceRelations + c._count.targetRelations) * 2 +
+    c._count.factionMemberships + (c.imageUrl ? 1 : 0) + c.aliases.length * 0.1;
+
+  let mergedGroups = 0;
+  let mergedChars = 0;
+  const samples: unknown[] = [];
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    const title = members[0].media.title;
+    const tokens = tokenSetKey(members[0].name).split(" ").filter(Boolean);
+    // Single-token names may be different people (Requiem's Richard/Edward):
+    // merge only when every row has the IDENTICAL name (verified same-person
+    // husks: Phante/Beru/Hades), or the group came from MANUAL_CANONICAL.
+    // Requiem never merges (plan 4.1/§7.4) — already proven different people.
+    const identicalNames = new Set(members.map((m) => normName(m.name))).size === 1;
+    if (title === "Requiem of the Rose King" || (tokens.length < 2 && !identicalNames)) {
+      console.log(`- SKIP manual: "${members[0].name}" x${members.length} in "${title}" (tokens<2 or Requiem)`);
+      continue;
+    }
+    const sorted = [...members].sort((a, b) => score(b) - score(a));
+    const keeper = sorted[0];
+    const drops = sorted.slice(1);
+    console.log(
+      `[merge] "${title}": keep "${keeper.name}" (score ${score(keeper).toFixed(1)}), ` +
+        `drop ${drops.map((d) => `"${d.name}"`).join(", ")}`,
+    );
+    if (!apply) continue;
+
+    const dropIds = drops.map((d) => d.id);
+    const groupIds = members.map((m) => m.id);
+    const backup = {
+      keeper: keeper.id,
+      chars: await prisma.character.findMany({ where: { id: { in: groupIds } } }),
+      descriptions: await prisma.characterDescription.findMany({ where: { characterId: { in: groupIds } } }),
+      statuses: await prisma.characterStatus.findMany({ where: { characterId: { in: groupIds } } }),
+      memberships: await prisma.factionMembership.findMany({ where: { characterId: { in: groupIds } } }),
+      relations: await prisma.relationship.findMany({
+        where: { OR: [{ sourceCharacterId: { in: groupIds } }, { targetCharacterId: { in: groupIds } }] },
+      }),
+      provenance: await prisma.characterSourceProvenance.findMany({ where: { characterId: { in: groupIds } } }),
+    };
+    samples.push(backup);
+
+    await prisma.$transaction(async (tx) => {
+      // Relations: drop intra-group edges and exact pair+type+validFrom dupes
+      // of keeper rows, remap the rest onto the keeper.
+      const rels = await tx.relationship.findMany({
+        where: { OR: [{ sourceCharacterId: { in: dropIds } }, { targetCharacterId: { in: dropIds } }] },
+      });
+      for (const r of rels) {
+        const src = groupIds.includes(r.sourceCharacterId) ? keeper.id : r.sourceCharacterId;
+        const tgt = groupIds.includes(r.targetCharacterId) ? keeper.id : r.targetCharacterId;
+        if (src === tgt) {
+          await tx.relationship.delete({ where: { id: r.id } });
+          continue;
+        }
+        const dupe = await tx.relationship.findFirst({
+          where: {
+            relationType: r.relationType,
+            validFrom: r.validFrom,
+            OR: [
+              { sourceCharacterId: src, targetCharacterId: tgt },
+              { sourceCharacterId: tgt, targetCharacterId: src },
+            ],
+          },
+        });
+        if (dupe) {
+          await tx.relationship.delete({ where: { id: r.id } });
+        } else {
+          await tx.relationship.update({
+            where: { id: r.id },
+            data: { sourceCharacterId: src, targetCharacterId: tgt },
+          });
+        }
+      }
+      // Memberships: drop collisions with keeper (same faction+validFrom).
+      for (const m of await tx.factionMembership.findMany({ where: { characterId: { in: dropIds } } })) {
+        const dupe = await tx.factionMembership.findFirst({
+          where: { characterId: keeper.id, factionId: m.factionId, validFrom: m.validFrom },
+        });
+        if (dupe) await tx.factionMembership.delete({ where: { id: m.id } });
+        else await tx.factionMembership.update({ where: { id: m.id }, data: { characterId: keeper.id } });
+      }
+      // Provenance: unique (characterId, source, field) — delete collisions.
+      for (const p of await tx.characterSourceProvenance.findMany({ where: { characterId: { in: dropIds } } })) {
+        const dupe = await tx.characterSourceProvenance.findFirst({
+          where: { characterId: keeper.id, source: p.source, field: p.field },
+        });
+        if (dupe) await tx.characterSourceProvenance.delete({ where: { id: p.id } });
+        else await tx.characterSourceProvenance.update({ where: { id: p.id }, data: { characterId: keeper.id } });
+      }
+      // Lore children move wholesale.
+      await tx.characterDescription.updateMany({ where: { characterId: { in: dropIds } }, data: { characterId: keeper.id } });
+      await tx.characterStatus.updateMany({ where: { characterId: { in: dropIds } }, data: { characterId: keeper.id } });
+      // Keeper fields: union aliases (+drop names), fill image, known debut wins.
+      const aliasSet = new Set(keeper.aliases.map((a) => a.toLowerCase()));
+      for (const d of drops) {
+        for (const a of [d.name, ...d.aliases]) {
+          if (a.toLowerCase() !== keeper.name.toLowerCase() && !aliasSet.has(a.toLowerCase())) {
+            keeper.aliases.push(a);
+            aliasSet.add(a.toLowerCase());
+          }
+        }
+      }
+      const knownDebut = members.find((m) => m.debutKnown);
+      await tx.character.update({
+        where: { id: keeper.id },
+        data: {
+          aliases: keeper.aliases,
+          imageUrl: keeper.imageUrl || drops.find((d) => d.imageUrl)?.imageUrl || "",
+          isProtagonist: keeper.isProtagonist || members.some((m) => m.isProtagonist),
+          ...(knownDebut
+            ? { debutKnown: true, introducedAtChapter: knownDebut.introducedAtChapter }
+            : { introducedAtChapter: Math.min(...members.map((m) => m.introducedAtChapter)) }),
+          lastAppearanceChapter: members.reduce<number | null>(
+            (acc, m) => (m.lastAppearanceChapter == null ? acc : acc == null ? m.lastAppearanceChapter : Math.max(acc, m.lastAppearanceChapter)),
+            keeper.lastAppearanceChapter,
+          ),
+        },
+      });
+      await tx.character.deleteMany({ where: { id: { in: dropIds } } });
+    });
+    mergedGroups++;
+    mergedChars += drops.length;
+  }
+
+  if (apply) {
+    fs.writeFileSync("/tmp/opencode/merge-backup.json", JSON.stringify(samples, null, 2));
+    console.log(`✓ Merged ${mergedChars} chars in ${mergedGroups} groups; backup: /tmp/opencode/merge-backup.json`);
+  } else {
+    console.log("dry-run only — re-run with --apply (and --characters) to persist");
+  }
+}
+
 async function main() {
   const apply = process.argv.includes("--apply");
+  if (process.argv.includes("--characters")) {
+    await mergeDuplicateCharacters(apply);
+    return;
+  }
   console.log(`=== Catalog Duplicate & Broken Image Cleanup (${apply ? "APPLY" : "DRY RUN"}) ===`);
 
   for (const item of LEGACY_DUPLICATES) {
