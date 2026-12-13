@@ -1489,13 +1489,19 @@ export function initBackgroundDaemon(intervalHours = 6) {
   daemonStarted = true;
 
   const autoLoreSync = process.env.ENABLE_AUTO_LORE_SYNC === "true";
+  // Catalog interval: env overrides param (both callers). Default 6h kept for
+  // API compat; .env sets 24 — a full run sweeps every series in DB, so 6h
+  // re-writes most rows long before upstream caches (6-12h TTLs) change.
+  const catalogEnvHours = parseInt(process.env.CATALOG_SYNC_INTERVAL_HOURS || "", 10);
+  const catalogIntervalHours =
+    Number.isFinite(catalogEnvHours) && catalogEnvHours > 0 ? catalogEnvHours : intervalHours;
   const loreIntervalHours = parseInt(process.env.LORE_SYNC_INTERVAL_HOURS || "168", 10);
   // Token-bounded automatic cycles: 0 = no batch limit (full run).
   const loreBatch = parseInt(process.env.LORE_SYNC_BATCH || "0", 10);
   const loreReview = process.env.LORE_SYNC_REVIEW === "true";
 
   addLog(
-    `Background daemon aktif (catalog interval: ${intervalHours} jam). Tier 1 tanpa AI.` +
+    `Background daemon aktif (catalog interval: ${catalogIntervalHours} jam). Tier 1 tanpa AI.` +
       (autoLoreSync
         ? ` Lore sync otomatis AKTIF setiap ${loreIntervalHours} jam` +
           ` (batch ${loreBatch > 0 ? `${loreBatch} seri` : "semua seri"},` +
@@ -1514,10 +1520,10 @@ export function initBackgroundDaemon(intervalHours = 6) {
   // Periodic catalog interval (Tier 1 — no AI)
   setInterval(() => {
     if (!globalState.isRunning) {
-      addLog(`Menjalankan catalog sync otomatis berkala (${intervalHours} jam)...`);
+      addLog(`Menjalankan catalog sync otomatis berkala (${catalogIntervalHours} jam)...`);
       startCatalogSync();
     }
-  }, intervalHours * 60 * 60 * 1000);
+  }, catalogIntervalHours * 60 * 60 * 1000);
 
   // Periodic lore sync interval (Tier 2 — AI tokens, opt-in only)
   if (autoLoreSync) {
