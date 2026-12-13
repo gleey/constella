@@ -9,6 +9,7 @@ import {
   duplicateKey,
   duplicateKeyTokens,
   isDuplicateAllowlisted,
+  isMetaPageName,
   isPlaceholderName,
 } from "../src/lib/name-resolution";
 
@@ -47,6 +48,32 @@ test("allowlist holds the Requiem same-name groups", () => {
   assert.equal(isDuplicateAllowlisted(requiem, duplicateKey("Richard")), true);
   assert.equal(isDuplicateAllowlisted(requiem, duplicateKey("Edward")), true);
   assert.equal(isDuplicateAllowlisted("some-other-media", duplicateKey("Richard")), false);
+});
+
+test("allowlist holds Devilman Amon and Attack Titan/Titan groups", () => {
+  const devilman = "9a4e6cc3-eac6-4b40-a651-5dd9f81412c8";
+  const noRegrets = "d08d2c23-fa05-4876-86ec-2b33f4fd33b6";
+  assert.equal(isDuplicateAllowlisted(devilman, duplicateKey("Amon (Amon)")), true);
+  assert.equal(isDuplicateAllowlisted(noRegrets, duplicateKey("Titan (Attack on Avengers)")), true);
+  assert.equal(isDuplicateAllowlisted(noRegrets, duplicateKey("Attack Titan (Attack on Avengers)")), true);
+  assert.equal(isDuplicateAllowlisted(devilman, duplicateKey("Someone Else")), false);
+});
+
+test("meta-page filter catches wiki navigation pages, keeps real names", () => {
+  for (const bad of [
+    "Character List",
+    "character main page",
+    "Character Page Format",
+    "Character Collection",
+    "Character Popularity Poll",
+    "Character 1 (needs review)",
+    "Character 12 (needs review)",
+  ]) {
+    assert.equal(isMetaPageName(bad), true, JSON.stringify(bad));
+  }
+  for (const good of ["Amon", "Attack Titan (Attack on Avengers)", "Character Arc", "Chuck Culkin"]) {
+    assert.equal(isMetaPageName(good), false, JSON.stringify(good));
+  }
 });
 
 test("placeholder rule catches Unknown/?/empty/symbol-only, keeps real names", () => {

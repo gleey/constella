@@ -28,7 +28,7 @@ import {
 } from "./fandom";
 import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter } from "./gemini";
 import { getExtractionSettings } from "./ai-config";
-import { resolveCharacterName, resolveNames } from "./name-resolution";
+import { isMetaPageName, isPlaceholderName, resolveCharacterName, resolveNames } from "./name-resolution";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "./alt-sources";
 import { normalizeName, shouldMergeCharacters, canonicalizeName } from "./name-dedupe";
 import { saveMediaRelations } from "./media-relations";
@@ -444,10 +444,12 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
       }
 
       // Normalize incoming names (collapse whitespace) so "Hades " etc.
-      // never create a second row next to "Hades".
+      // never create a second row next to "Hades". Meta/navigation wiki
+      // pages and placeholder names ("???", "Character 1 (needs review)")
+      // are filtered here — the single choke point for every roster source.
       charactersToSync = charactersToSync
         .map((c) => ({ ...c, name: normalizeName(c.name) }))
-        .filter((c) => c.name.length > 0);
+        .filter((c) => c.name.length > 0 && !isMetaPageName(c.name) && !isPlaceholderName(c.name));
 
       // Upsert characters with live images
       // First, calculate estimated introduction chapters based on role and order

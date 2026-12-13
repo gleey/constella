@@ -88,12 +88,17 @@ export function duplicateKey(str: string): string {
 
 /**
  * Known-distinct same-name groups that must never count as duplicates:
- * Requiem's Richard×3 / Edward×2 are proven different people.
+ * Requiem's Richard×3 / Edward×2 are proven different people; Devilman's
+ * Amon/Amon (Amon) is unverified single-token (never merge 1-token names
+ * that are not identical); "Titan (Attack on Avengers)" was reviewed as a
+ * different entity from "Attack Titan (Attack on Avengers)".
  * Key format: `${mediaId}\0${duplicateKey}`.
  */
 export const DUPLICATE_ALLOWLIST: ReadonlySet<string> = new Set([
   "668e05f2-d3fc-4303-88f1-048d0381187a\0richard",
   "668e05f2-d3fc-4303-88f1-048d0381187a\0edward",
+  "9a4e6cc3-eac6-4b40-a651-5dd9f81412c8\0amon",
+  "d08d2c23-fa05-4876-86ec-2b33f4fd33b6\0attack avengers on titan",
 ]);
 
 export function isDuplicateAllowlisted(mediaId: string, key: string): boolean {
@@ -104,6 +109,20 @@ export function isDuplicateAllowlisted(mediaId: string, key: string): boolean {
 export function isPlaceholderName(name: string): boolean {
   const n = name.trim();
   return !n || /^(unknown|n\/a|none|\?+|-+)$/i.test(n) || !/[\p{L}\p{N}]/u.test(n);
+}
+
+/** Wiki meta/navigation pages roster sources return as pseudo-characters. */
+const META_PAGE_NAMES: ReadonlySet<string> = new Set([
+  "character list",
+  "character main page",
+  "character page format",
+  "character collection",
+  "character popularity poll",
+]);
+
+export function isMetaPageName(name: string): boolean {
+  const n = name.trim().toLowerCase();
+  return META_PAGE_NAMES.has(n) || /^character \d+ \(needs review\)$/.test(n);
 }
 
 export function levenshteinDistance(a: string, b: string): number {

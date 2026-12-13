@@ -48,6 +48,94 @@ unverified); `Attack Titan (Attack on Avengers)` vs
 Eleceed `???`→1, `Unknown`→2; Invitation of the Mystic Messenger `Unknown`→1;
 Mob Psycho 100 `???`→1; Dorohedoro `?`→1.
 
+## Coverage plan rev.1 decisions (2026-12-14)
+
+Executed against live DB (locks=0, audit before/after diff exit 0). Backup:
+`/tmp/opencode/plan-cleanup-backup.json`.
+
+- **Item 1 — meta-page names banned at ingest.** `isMetaPageName` in
+  `src/lib/name-resolution.ts` (exact wiki navigation titles + the
+  `Character N (needs review)` remnant pattern), applied with
+  `isPlaceholderName` at the single roster choke point in
+  `background-sync.ts` (all sources: AniList, Fandom category, alt roster).
+  The 6 pre-existing meta rows (Blue Period, So I'm a Spider So What?,
+  ACT-AGE, Daytime Shooting Star, Last on Earth ×2 `Character List`) and
+  the 5 `Character N (needs review)` rows from B4 were deleted after
+  per-row verification: descriptions/statuses/relations/factions all 0.
+  Roster/image provenance on those junk rows died with them (cascade),
+  it is not lore. 12 rows deleted in total (incl. Chuck Culkin below);
+  `duplicateTokenSetGroups` 3 → 0, `withLore` unchanged 150.
+- **Item 2 — duplicate decisions.** `Amon`/`Amon (Amon)` (Devilman):
+  allowlisted, unverified single-token — per B3 rule, 1-token names merge
+  only when identical; both rows kept, zero lore on both.
+  `Attack Titan (Attack on Avengers)` vs `Titan (Attack on Avengers)`:
+  allowlisted as reviewed-distinct (B3 verdict stands).
+  `"Chuck Culkin"` (Billy Bat, quoted): merged — keeper `Chuck Culkin`
+  already carried the quoted form as an alias; the zero-lore quoted row
+  was deleted. The 5 `needs review` placeholders: deleted (zero lore),
+  ingest filter now blocks their return.
+- **Item 4 — catalog cadence decided.** `CATALOG_SYNC_INTERVAL_HOURS`
+  (commit `2d43701`): 24h in `.env`. One run sweeps all series
+  sequentially and holds the catalog advisory lock; upstream caches are
+  6–12h, so the old 6h cadence mostly rewrote unchanged rows inside the
+  web process. Single-cycle guarantee unchanged (`isRunning` guard +
+  advisory lock). Lore cadence stays 168h opt-in.
+
+- **Item 6 — purge keep-lore proven on real data.** Controlled probe on
+  Log-in Murim (AniList 120385): two synthetic characters created, one with
+  a description, one bare. One catalog cycle for that media logged
+  `[PURGE-KEEP-LORE] Log-in Murim: 1 karakter ber-lore dipertahankan: ZZZ
+  Purge Probe Lore` and purged only the bare probe. DB verify: lore probe
+  kept with desc=1, bare probe gone. Probes deleted after verification.
+- **Items 3+5+7 — first coverage batch and per-batch report.** Batch:
+  `enrich-all --only-missing-lore --max-llm-calls=100` (attempts/call 1.00,
+  `SKIP-FUZZY` 0). Numbers from audit snapshots, never from `ok=`:
+
+  | Snapshot (UTC) | withLore | withDesc | withoutDesc | misNew | dupTokenSet | placeholders |
+  |---|---|---|---|---|---|---|
+  | post-batch250 2026-12-13T01:25Z | 150 | 2143 | 52210 | n/a (pre-split) | n/a | n/a |
+  | pre-batch1 (post-cleanup) 16:30Z | 150 | 2139 | 57031 | 0 | 0 | 0 |
+  | post-batch1 17:07Z | 160 | 2227 | 56943 | 0 | 0 | 0 |
+
+  Batch1 delta: withLore +10 media (0 lost), withDesc +88 chars,
+  descNoProv still 0, diff exit 0. Two consecutive idle audits after the
+  batch are identical (diff reports no metric change, `dirtySnapshot=false`,
+  advisoryLocks=0) — Item 5 done.
+- **Item 8 — backlog waves** (zero-lore media, post-batch1 probe; total
+  chars without desc 56,943). Basis: batch1 = 100 calls/36 min wall incl.
+  one-time subdomain resolution (cached afterwards), AUTO ~15 chars/media;
+  ~88 new desc chars per 100 calls.
+  - Wave 1 — dedicated wiki, zero lore: 137 media (116 MANGA + 21 MANHWA),
+    11,368 chars. Top impact: Kingdom (518, kingdom.fandom.com),
+    One-Punch Man (508), My Hero Academia (480), Slime (442), Detective
+    Conan (407), The Divine Twilight's Return (361), Haikyu!! (313), Gin
+    Tama (300). ~2,055 calls ≈ 21 batch-100 ≈ 9–13 h wall.
+  - Wave 1b — chars still blank inside media that already have some lore:
+    6,825 chars. Same wiki sources, cheaper per media.
+  - Wave 2 — hub wiki, zero lore: 19 media, 113 chars ≈ 1–2 h.
+  - Wave 3 — no wiki, zero lore: 1,856 media, 38,637 chars (68% of the
+    gap). Blocked on source strategy (AniList-desc synthesis only today);
+    the 300-cap no-wiki casts (Baki ×2, Devilman, Yu-Gi-Oh!) sit here
+    despite their size. No time estimate until a source decision.
+  Realistic ceiling with current sources: waves 1+1b+2 ≈ 18,318 chars (32%).
+- **Item 10 — final verification.** Full tests 47/47, `tsc --noEmit` clean,
+  double idle audit identical (above). Spot-check of batch1 output vs
+  source pages (The Warrior Returns): Min-Su Kim phases match
+  hero-has-returned.fandom.com facts (parents' deaths, Sword Warrior →
+  Demon Lord, 13,000-official raid, Durankal prosthetics after Ivan
+  Pushkin, erased original timeline with Seonhwa Yu); Jeong-Su Park and
+  Ga-Ram Lee phases describe their own arcs. No foreign-owner lore found.
+
+## Final decisions (do not reopen)
+
+- The 6 `misattributedLegacy` rows listed under B1 are verified-prose
+  false positives and remain the audit floor — do not "fix" them.
+- Requiem `Richard`/`Edward` are proven different people and stay in
+  `DUPLICATE_ALLOWLIST`; never merge them.
+- Name variants resolved via alias, not deletion, remain as recorded in
+  B2/B3 (e.g. `Jookyung Kim`, `The Guards`, the 6 manual pairs) — lore
+  rows are never deleted to settle a name variant.
+
 ## Deviations from the plan text
 
 - `duplicateKey` keeps parenthetical content as tokens. Dropping it (first
