@@ -116,6 +116,21 @@ export function shouldPurgeStaleCast(toSyncCount: number, staleCount: number): b
   return toSyncCount > 0 && staleCount > 0;
 }
 
+/**
+ * Hardening C1: split stale rows into purgeable (no lore) vs lore-bearing
+ * (kept for manual review). Pure so the guard is unit-testable like
+ * shouldPurgeStaleCast; the caller supplies the lore-bearing id set.
+ */
+export function splitStaleByLore<T extends { id: string }>(
+  stale: T[],
+  loreIds: ReadonlySet<string>,
+): { purge: T[]; keep: T[] } {
+  const purge: T[] = [];
+  const keep: T[] = [];
+  for (const c of stale) (loreIds.has(c.id) ? keep : purge).push(c);
+  return { purge, keep };
+}
+
 function addLog(msg: string) {
   const timestamp = new Date().toLocaleTimeString();
   const entry = `[${timestamp}] ${msg}`;
@@ -672,20 +687,45 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
       addLog(`Katalog ${anilistDetail.title} berhasil disinkronkan (${charactersToSync.length} karakter).`);
 
       // Purge rows no current source backs (mis-resolved wiki leftovers, cast
-      // removals). Their lore (descriptions/statuses/memberships/relations)
-      // cascades with them, so no foreign-series data survives a re-sync.
+      // removals), EXCEPT lore-bearing rows (hardening C1): a rename/merge in
+      // the source must not cascade-delete descriptions, statuses, faction
+      // memberships, or relations — those are kept for manual review.
       // Guard (A1): an empty cast from every source is treated as a source
       // failure, not as "series has no characters" — keep the old roster.
       const staleIds = Array.from(staleIdsBefore);
       if (shouldPurgeStaleCast(charactersToSync.length, staleIds.length)) {
-        const staleNames = (
-          await prisma.character.findMany({
-            where: { id: { in: staleIds } },
-            select: { name: true },
-          })
-        ).map((c) => c.name);
-        await prisma.character.deleteMany({ where: { id: { in: staleIds } } });
-        addLog(`Membersihkan ${staleIds.length} karakter usang dari ${anilistDetail.title}: ${staleNames.slice(0, 8).join(", ")}${staleNames.length > 8 ? ", …" : ""}`);
+        const staleChars = await prisma.character.findMany({
+          where: { id: { in: staleIds } },
+          select: {
+            id: true,
+            name: true,
+            descriptions: { select: { id: true }, take: 1 },
+            statuses: { select: { id: true }, take: 1 },
+            factionMemberships: { select: { characterId: true }, take: 1 },
+            sourceRelations: { select: { id: true }, take: 1 },
+            targetRelations: { select: { id: true }, take: 1 },
+          },
+        });
+        const loreIds = new Set(
+          staleChars
+            .filter(
+              (c) =>
+                c.descriptions.length > 0 ||
+                c.statuses.length > 0 ||
+                c.factionMemberships.length > 0 ||
+                c.sourceRelations.length > 0 ||
+                c.targetRelations.length > 0,
+            )
+            .map((c) => c.id),
+        );
+        const { purge, keep } = splitStaleByLore(staleChars, loreIds);
+        if (keep.length > 0) {
+          addLog(`[PURGE-KEEP-LORE] ${anilistDetail.title}: ${keep.length} karakter ber-lore dipertahankan: ${keep.map((c) => c.name).slice(0, 8).join(", ")}${keep.length > 8 ? ", …" : ""}`);
+        }
+        if (purge.length > 0) {
+          await prisma.character.deleteMany({ where: { id: { in: purge.map((c) => c.id) } } });
+          addLog(`Membersihkan ${purge.length} karakter usang dari ${anilistDetail.title}: ${purge.map((c) => c.name).slice(0, 8).join(", ")}${purge.length > 8 ? ", …" : ""}`);
+        }
       } else if (staleIds.length > 0) {
         addLog(`[PURGE-SKIP] ${anilistDetail.title}: cast kosong dari semua sumber, ${staleIds.length} karakter dipertahankan untuk review`);
       }

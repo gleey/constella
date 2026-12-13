@@ -12,7 +12,12 @@
 import fs from "node:fs";
 import { prisma } from "../src/lib/prisma";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
-import { canonicalNameKey } from "../src/lib/name-resolution";
+import {
+  canonicalNameKey,
+  duplicateKey,
+  duplicateKeyTokens,
+  isDuplicateAllowlisted,
+} from "../src/lib/name-resolution";
 
 const LEGACY_DUPLICATES = [
   { anilistId: 85364, title: "One Punch Man (Webcomic)", keepAnilistId: 74347, requireEmpty: false },
@@ -45,17 +50,29 @@ const MERGE_PAIRS = [
 
 const normName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-// Integrity plan 4.1: romanization duplicates share a sorted token-set
-// ("Lee Ho Jae" == "Ho-Jae Lee" == "Im Hae Jin"/"Hae-Jin Im").
-const tokenSetKey = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .split(/[\s\-_'’.‐-―]+/)
-    .filter(Boolean)
-    .sort()
-    .join(" ");
+// Keeper-name hygiene: surrounding quotes / trailing colon / zero-width are
+// source artifacts, not identity. Clean names win keeper selection (losers'
+// lore moves onto the keeper, so a clean husk beating a dirty lore row loses
+// nothing); the keeper row is renamed to its cleaned form on apply.
+const isCleanName = (s: string) =>
+  s === s.trim() &&
+  !/^["\u201C\u201D']|["\u201C\u201D']$/.test(s) &&
+  !/:\s*$/.test(s) &&
+  !/[/\\]/.test(s) &&
+  !/[\u200B-\u200D\uFEFF]/.test(s) &&
+  !/ {2,}/.test(s);
+const cleanedName = (s: string) =>
+  s.trim()
+    .replace(/^["\u201C\u201D']+|["\u201C\u201D']+$/g, "")
+    .replace(/:\s*$/, "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/ {2,}/g, " ")
+    .trim();
+
+// Integrity plan 4.1 + hardening A1: romanization duplicates share the
+// detection key ("Lee Ho Jae" == "Ho-Jae Lee", "Uruma/Ran" == "Ran Uruma",
+// quoted names, zero-width variants). See duplicateKey in name-resolution.
+const tokenSetKey = duplicateKey;
 
 type MergeChar = {
   id: string;
@@ -89,7 +106,9 @@ async function mergeDuplicateCharacters(apply: boolean) {
 
   const groups = new Map<string, typeof all>();
   for (const c of all) {
-    const k = `${c.mediaId}\u0000${tokenSetKey(c.name)}`;
+    const key = tokenSetKey(c.name);
+    if (!key || isDuplicateAllowlisted(c.mediaId, key)) continue;
+    const k = `${c.mediaId}\u0000${key}`;
     const a = groups.get(k) ?? [];
     a.push(c);
     groups.set(k, a);
@@ -97,6 +116,38 @@ async function mergeDuplicateCharacters(apply: boolean) {
   // Manual canonical pairs (verified same person, same AniList image):
   // "Baeksan Ryu" vs "Baek-San Ryu" share canonicalNameKey but not token-set.
   const MANUAL_CANONICAL = new Set(["The Boxer\0baeksanryu"]);
+  // Manual name pairs (verified same person, keys differ by spelling/paren):
+  // - "Tae-Ha Beom" / "Beom Tae-ha (범태하)": paren Korean name.
+  // - "Mayuri Hanyuu" / "Mayuri Hanyu": romanization spelling.
+  // - "Kayden Break"/"Kayden", "Braham Eshwald"/"Braham",
+  //   "Arie Hon Zahard"/"Arie Hon": husk rows with the short form.
+  // - "Cale Henituse"/"Cale Henituse/Kim Rok Soo": slash-combined duplicate.
+  // NOT paired: "Anak Zahard (Original)" — her texts are the ORIGINAL Anak
+  // (mother of the current Anak Zahard, killed by the Royal Enforcement
+  // Division): a different person, merging would corrupt both rows.
+  const MANUAL_NAME_PAIRS: Array<{ title: string; a: string; b: string }> = [
+    { title: "Tears on a Withered Flower", a: "Tae-Ha Beom", b: "Beom Tae-ha (\uBC94\uD0DC\uD558)" },
+    { title: "2.5 Dimensional Seduction", a: "Mayuri Hanyuu", b: "Mayuri Hanyu" },
+    { title: "Eleceed", a: "Kayden Break", b: "Kayden" },
+    { title: "Overgeared", a: "Braham Eshwald", b: "Braham" },
+    { title: "Tower of God", a: "Arie Hon Zahard", b: "Arie Hon" },
+    { title: "Lout of Count\u2019s Family", a: "Cale Henituse", b: "Cale Henituse/Kim Rok Soo" },
+    // Husk created by the still-running catalog sync after the first B3 apply:
+    { title: "The Tutorial Is Too Tough!", a: "Ho-Jae Lee", b: "Lee Ho Jae" },
+  ];
+  // Pairs verified to form no token-set group (keys differ by spelling/paren),
+  // so no group is ever merged twice.
+  for (const p of MANUAL_NAME_PAIRS) {
+    const members = all.filter((c) => c.media.title === p.title && (c.name === p.a || c.name === p.b));
+    if (members.length < 2) {
+      console.log(`- SKIP manual pair not found: "${p.a}" / "${p.b}" in "${p.title}"`);
+      continue;
+    }
+    groups.set(`manualpair\0${p.title}\0${p.a}\0${p.b}`, members);
+  }
+  // Groups reviewed and judged NOT the same person (empty husks, no lore):
+  // "Titan (Attack on Avengers)" vs "Attack Titan (Attack on Avengers)".
+  const SKIP_GROUPS = new Set(["Attack on Titan: No Regrets\0attack avengers on titan"]);
   const canonGroups = new Map<string, typeof all>();
   for (const c of all) {
     const k = `${c.media.title}\0${canonicalNameKey(c.name)}`;
@@ -118,10 +169,18 @@ async function mergeDuplicateCharacters(apply: boolean) {
   let mergedGroups = 0;
   let mergedChars = 0;
   const samples: unknown[] = [];
-  for (const members of groups.values()) {
+  const deletedIds = new Set<string>();
+  for (const [, groupMembers] of groups.entries()) {
+    // A manual pair may also form a token-set group; never merge twice.
+    const members = groupMembers.filter((m) => !deletedIds.has(m.id));
     if (members.length < 2) continue;
     const title = members[0].media.title;
-    const tokens = tokenSetKey(members[0].name).split(" ").filter(Boolean);
+    const tokens = duplicateKeyTokens(members[0].name);
+    // Groups reviewed per-row and judged distinct people: never merge.
+    if (SKIP_GROUPS.has(`${title}\0${duplicateKey(members[0].name)}`)) {
+      console.log(`- SKIP reviewed-distinct: "${members[0].name}" x${members.length} in "${title}"`);
+      continue;
+    }
     // Single-token names may be different people (Requiem's Richard/Edward):
     // merge only when every row has the IDENTICAL name (verified same-person
     // husks: Phante/Beru/Hades), or the group came from MANUAL_CANONICAL.
@@ -131,14 +190,21 @@ async function mergeDuplicateCharacters(apply: boolean) {
       console.log(`- SKIP manual: "${members[0].name}" x${members.length} in "${title}" (tokens<2 or Requiem)`);
       continue;
     }
-    const sorted = [...members].sort((a, b) => score(b) - score(a));
+    const sorted = [...members].sort((a, b) => {
+      const cleanDiff = Number(isCleanName(b.name)) - Number(isCleanName(a.name));
+      return cleanDiff !== 0 ? cleanDiff : score(b) - score(a);
+    });
     const keeper = sorted[0];
+    const keeperName = cleanedName(keeper.name);
     const drops = sorted.slice(1);
     console.log(
-      `[merge] "${title}": keep "${keeper.name}" (score ${score(keeper).toFixed(1)}), ` +
+      `[merge] "${title}": keep "${keeperName}" (score ${score(keeper).toFixed(1)}), ` +
         `drop ${drops.map((d) => `"${d.name}"`).join(", ")}`,
     );
-    if (!apply) continue;
+    if (!apply) {
+      for (const d of drops) deletedIds.add(d.id);
+      continue;
+    }
 
     const dropIds = drops.map((d) => d.id);
     const groupIds = members.map((m) => m.id);
@@ -210,7 +276,7 @@ async function mergeDuplicateCharacters(apply: boolean) {
       const aliasSet = new Set(keeper.aliases.map((a) => a.toLowerCase()));
       for (const d of drops) {
         for (const a of [d.name, ...d.aliases]) {
-          if (a.toLowerCase() !== keeper.name.toLowerCase() && !aliasSet.has(a.toLowerCase())) {
+          if (a.toLowerCase() !== keeperName.toLowerCase() && !aliasSet.has(a.toLowerCase())) {
             keeper.aliases.push(a);
             aliasSet.add(a.toLowerCase());
           }
@@ -220,6 +286,7 @@ async function mergeDuplicateCharacters(apply: boolean) {
       await tx.character.update({
         where: { id: keeper.id },
         data: {
+          name: keeperName,
           aliases: keeper.aliases,
           imageUrl: keeper.imageUrl || drops.find((d) => d.imageUrl)?.imageUrl || "",
           isProtagonist: keeper.isProtagonist || members.some((m) => m.isProtagonist),
@@ -234,6 +301,9 @@ async function mergeDuplicateCharacters(apply: boolean) {
       });
       await tx.character.deleteMany({ where: { id: { in: dropIds } } });
     });
+    for (const d of drops) deletedIds.add(d.id);
+    // Backup written per group so a crash mid-run keeps earlier groups.
+    fs.writeFileSync("/tmp/opencode/merge-backup.json", JSON.stringify(samples, null, 2));
     mergedGroups++;
     mergedChars += drops.length;
   }

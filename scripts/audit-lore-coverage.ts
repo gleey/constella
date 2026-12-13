@@ -16,23 +16,46 @@
  * via JS Date (UTC), never DB now(); keep it that way in raw SQL too
  * (`now() at time zone 'UTC'`).
  *
- * Usage: npx tsx -r dotenv/config scripts/audit-lore-coverage.ts
+ * Usage: npx tsx -r dotenv/config scripts/audit-lore-coverage.ts [--since=<ISO>] [--wait-lock]
+ *
+ * Hardening A3/A4: misattributions split into misattributedNew (createdAt >=
+ * --since, default 24h by JS Date) vs misattributedLegacy, with same-person
+ * name variants excluded; when an advisory sync lock is held the snapshot is
+ * marked dirtySnapshot (diff refuses to compare it) unless --wait-lock.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { prisma } from "../src/lib/prisma";
-import { canonicalNameKey } from "../src/lib/name-resolution";
+import {
+  canonicalNameKey,
+  duplicateKey,
+  duplicateKeyTokens,
+  isDuplicateAllowlisted,
+  isPlaceholderName,
+} from "../src/lib/name-resolution";
 
-function tokenSetKey(name: string): string {
-  return name
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .split(/[\s\-_'’.‐-―]+/)
-    .filter(Boolean)
-    .sort()
-    .join(" ");
+async function advisoryLockCount(): Promise<number> {
+  const rows = await prisma.$queryRawUnsafe<Array<{ n: number }>>(
+    "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory'",
+  );
+  return rows[0]?.n ?? 0;
+}
+
+function parseSince(): Date {
+  const args = process.argv.slice(2);
+  const inline = args.find((a) => a.startsWith("--since="))?.slice("--since=".length);
+  const spaced = inline ? undefined : args[args.indexOf("--since") + 1];
+  const raw = inline ?? spaced;
+  if (raw && !raw.startsWith("--")) {
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) {
+      console.error(`[audit] invalid --since: ${raw}`);
+      process.exit(2);
+    }
+    return d;
+  }
+  return new Date(Date.now() - 24 * 3600 * 1000);
 }
 
 /** title (lowercased) → cached wiki value (bare subdomain, or `hub#Page`). */
@@ -54,6 +77,18 @@ function wikiCacheByTitle(): Map<string, string> {
 async function main() {
   const cacheByTitle = wikiCacheByTitle();
   const generatedAt = new Date().toISOString();
+  const since = parseSince();
+
+  // A4: refuse to produce a comparable snapshot while a sync holds its lock.
+  if (process.argv.includes("--wait-lock")) {
+    while ((await advisoryLockCount()) > 0) {
+      console.log("[audit] advisory lock held, waiting 30s (--wait-lock)…");
+      await new Promise((r) => setTimeout(r, 30_000));
+    }
+  }
+  const advisoryLocks = await advisoryLockCount();
+  const dirtySnapshot = advisoryLocks > 0;
+  if (dirtySnapshot) console.warn(`[audit] WARNING: ${advisoryLocks} advisory lock(s) held — dirtySnapshot=true`);
 
   const report = await prisma.$transaction(
     async (tx) => {
@@ -139,45 +174,79 @@ async function main() {
       // another character ("After X died, Y…") counts too.
       const [allChars, allDescs] = await Promise.all([
         tx.character.findMany({ select: { id: true, mediaId: true, name: true, aliases: true } }),
-        tx.characterDescription.findMany({ select: { characterId: true, text: true } }),
+        tx.characterDescription.findMany({ select: { characterId: true, text: true, createdAt: true } }),
       ]);
-      const mediaOfChar = new Map(allChars.map((c) => [c.id, c.mediaId]));
-      const keysByMedia = new Map<string, Array<{ id: string; key: string }>>();
+      const charById = new Map(allChars.map((c) => [c.id, c]));
+      // Identity tokens for misattribution ONLY: parenthetical qualifiers drop
+      // ("Anak Zahard (Original)" ≡ "Anak Zahard", "Han Sooyoung (1863rd
+      // Round)" ≡ "Han Sooyoung"). duplicateKey itself keeps qualifier tokens
+      // (363 legit adaptation groups would otherwise collapse).
+      const stripParen = (s: string) => s.replace(/\([^)]*\)/g, " ");
+      const tokensOf = (s: string) => new Set(duplicateKeyTokens(stripParen(s)));
+      const identityKey = (s: string) => duplicateKey(stripParen(s));
+      const isSubset = (a: Set<string>, b: Set<string>) => a.size > 0 && [...a].every((t) => b.has(t));
+      // A3: a candidate is the SAME PERSON as the owner when their identity
+      // keys match, either token-set contains the other ("Kayden" ⊆
+      // "Kayden Break"), or the candidate string is one of the owner's aliases.
+      const samePerson = (owner: (typeof allChars)[number], candStr: string) => {
+        const candKey = identityKey(candStr);
+        const candTokens = tokensOf(candStr);
+        return [owner.name, ...owner.aliases].some((s) => {
+          if (s.toLowerCase() === candStr.toLowerCase()) return true;
+          if (candKey && identityKey(s) === candKey) return true;
+          const ownerTokens = tokensOf(s);
+          return isSubset(ownerTokens, candTokens) || isSubset(candTokens, ownerTokens);
+        });
+      };
+      const keysByMedia = new Map<string, Array<{ id: string; s: string; tokens: string[] }>>();
       for (const c of allChars) {
         const arr = keysByMedia.get(c.mediaId) ?? [];
         for (const s of [c.name, ...c.aliases]) {
-          const key = canonicalNameKey(s);
-          if (key.length >= 4) arr.push({ id: c.id, key });
+          const tokens = duplicateKeyTokens(stripParen(s));
+          // Length gate on the STRIPPED form: "A (World is Money & Power)"
+          // otherwise passes via paren content and matches the article "A…".
+          if (tokens.length && canonicalNameKey(stripParen(s)).length >= 4) arr.push({ id: c.id, s, tokens });
         }
         keysByMedia.set(c.mediaId, arr);
       }
-      let misattributedDescriptions = 0;
+      let misattributedNew = 0;
+      let misattributedLegacy = 0;
       const descByChar = new Map<string, string[]>();
       for (const d of allDescs) {
         const arr = descByChar.get(d.characterId) ?? [];
         arr.push(d.text);
         descByChar.set(d.characterId, arr);
-        const mediaId = mediaOfChar.get(d.characterId);
-        if (!mediaId) continue;
-        const head = canonicalNameKey(d.text.slice(0, 80));
-        if (keysByMedia.get(mediaId)?.some((k) => k.id !== d.characterId && head.startsWith(k.key))) {
-          misattributedDescriptions++;
-        }
+        const owner = charById.get(d.characterId);
+        if (!owner) continue;
+        // Token-boundary prefix match: string prefix let "Leon" match a text
+        // starting "Leona…", "Duri" match "During…", "Asher" match "As her…".
+        const headTokens = duplicateKeyTokens(d.text.slice(0, 80));
+        const hits = (keysByMedia.get(owner.mediaId) ?? []).filter(
+          (k) =>
+            k.id !== d.characterId &&
+            k.tokens.length <= headTokens.length &&
+            k.tokens.every((t, i) => headTokens[i] === t),
+        );
+        if (!hits.some((h) => !samePerson(owner, h.s))) continue;
+        if (d.createdAt >= since) misattributedNew++;
+        else misattributedLegacy++;
       }
-      const countGroups = (keyFn: (c: (typeof allChars)[number]) => string) => {
+      const misattributedDescriptions = misattributedNew + misattributedLegacy;
+      const countGroups = (keyFn: (c: (typeof allChars)[number]) => string, skipAllowlisted = false) => {
         const seen = new Map<string, number>();
         for (const c of allChars) {
-          const k = `${c.mediaId}\u0000${keyFn(c)}`;
+          const inner = keyFn(c);
+          if (!inner || (skipAllowlisted && isDuplicateAllowlisted(c.mediaId, inner))) continue;
+          const k = `${c.mediaId}\u0000${inner}`;
           seen.set(k, (seen.get(k) ?? 0) + 1);
         }
         return [...seen.values()].filter((n) => n > 1).length;
       };
+      // Legacy metric kept raw (canonicalNameKey); token-set metric is now the
+      // duplicateKey count with the allowlist (Requiem etc.) excluded.
       const duplicateCanonicalGroups = countGroups((c) => canonicalNameKey(c.name));
-      const duplicateTokenSetGroups = countGroups((c) => tokenSetKey(c.name));
-      const placeholderNames = allChars.filter((c) => {
-        const n = c.name.trim();
-        return !n || n.includes("???") || canonicalNameKey(n).length === 0;
-      }).length;
+      const duplicateTokenSetGroups = countGroups((c) => duplicateKey(c.name), true);
+      const placeholderNames = allChars.filter((c) => isPlaceholderName(c.name)).length;
       const namesTrailingSpace = allChars.filter((c) => c.name !== c.name.trim()).length;
       const namesDoubleSpace = allChars.filter((c) => / {2,}/.test(c.name)).length;
       const isTemplate = (t: string) => /is a character featured in/i.test(t);
@@ -187,6 +256,10 @@ async function main() {
       const byKind = (k: "dedicated" | "hub" | "none") => media.filter((m) => wikiKind(m) === k);
       return {
         generatedAt,
+        dirtySnapshot,
+        advisoryLocks,
+        misattributedSince: since.toISOString(),
+        dbCounts: { chars: totalChars, descs: allDescs.length, media: media.length },
         // Followup D1: explicit mediaId list so lore loss is provable per
         // media across runs (aggregate withLore alone hid a 121→118 drop).
         loreMediaIds: [...mediaIdsWithLore].sort(),
@@ -224,6 +297,8 @@ async function main() {
         duplicateNameGroups: dupGroups.length,
         integrity: {
           misattributedDescriptions,
+          misattributedNew,
+          misattributedLegacy,
           duplicateCanonicalGroups,
           duplicateTokenSetGroups,
           placeholderNames,

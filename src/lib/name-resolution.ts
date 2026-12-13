@@ -57,6 +57,55 @@ export function canonicalNameKey(str: string): string {
   return canonicalize(str);
 }
 
+/**
+ * Hardening A1: detection-only duplicate key, deliberately SEPARATE from
+ * `canonicalNameKey` (the resolver's tested key stays untouched).
+ * NFD + strip diacritics/zero-width/quotes, separators -> space, lowercase.
+ * Parenthetical content STAYS as tokens: dropping it conflated 363 legit
+ * groups on 2026-12-13 ("Sejun Park (Web Novel)" vs "(Manhwa)",
+ * "Dolph (Hippo)" vs "(Lion)"). Known misses vs a bare name
+ * ("Beom Tae-ha (범태하)" vs "Tae-Ha Beom") are handled as manual pairs in
+ * scripts/remove-duplicates.ts. Symbols like ♔/♛/ζ survive, so
+ * Date-a-bullet♔ ≠ ♛ and the numbered 9' clones stay distinct.
+ * Returns ORDERED tokens.
+ */
+export function duplicateKeyTokens(str: string): string[] {
+  return str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u200B-\u200D\uFEFF\u2060]/g, "")
+    .toLowerCase()
+    .replace(/["\u201C\u201D\u2018\u2019\u00AB\u00BB']/g, "")
+    .replace(/[\[\]()\/\\:;,.\u2010-\u2015-]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/** Sorted, de-duplicated token-set key ("Uruma/Ran" == "Ran Uruma"). */
+export function duplicateKey(str: string): string {
+  return [...new Set(duplicateKeyTokens(str))].sort().join(" ");
+}
+
+/**
+ * Known-distinct same-name groups that must never count as duplicates:
+ * Requiem's Richard×3 / Edward×2 are proven different people.
+ * Key format: `${mediaId}\0${duplicateKey}`.
+ */
+export const DUPLICATE_ALLOWLIST: ReadonlySet<string> = new Set([
+  "668e05f2-d3fc-4303-88f1-048d0381187a\0richard",
+  "668e05f2-d3fc-4303-88f1-048d0381187a\0edward",
+]);
+
+export function isDuplicateAllowlisted(mediaId: string, key: string): boolean {
+  return DUPLICATE_ALLOWLIST.has(`${mediaId}\0${key}`);
+}
+
+/** Hardening A2: names that are not usable identities. */
+export function isPlaceholderName(name: string): boolean {
+  const n = name.trim();
+  return !n || /^(unknown|n\/a|none|\?+|-+)$/i.test(n) || !/[\p{L}\p{N}]/u.test(n);
+}
+
 export function levenshteinDistance(a: string, b: string): number {
   const m = a.length;
   const n = b.length;

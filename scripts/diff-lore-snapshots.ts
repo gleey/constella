@@ -9,6 +9,8 @@ import fs from "node:fs";
 
 type Snapshot = {
   generatedAt?: string;
+  dirtySnapshot?: boolean;
+  dbCounts?: Record<string, number>;
   loreMediaIds?: string[];
   media?: Record<string, number>;
   characters?: Record<string, number>;
@@ -49,11 +51,28 @@ function main() {
   if (gained.length) console.log(`gained: ${gained.join(", ")}`);
   if (lost.length) console.log(`lost: ${lost.join(", ")}`);
 
-  // Integrity plan 3.2: a rise in misattributed descriptions fails the diff.
-  const misBefore = before.integrity?.misattributedDescriptions;
-  const misAfter = after.integrity?.misattributedDescriptions;
-  if (typeof misBefore === "number" && typeof misAfter === "number" && misAfter > misBefore) {
-    console.error(`\nFAIL: misattributedDescriptions rose ${misBefore} -> ${misAfter}`);
+  // Hardening A3/A4 gates: dirty snapshots are never comparable; a rise in
+  // new/legacy misattributions, duplicate token-set groups, or placeholders
+  // fails the diff. Old snapshots without the split fall back to the total.
+  const failures: string[] = [];
+  if (before.dirtySnapshot || after.dirtySnapshot) {
+    failures.push(`dirty snapshot (before=${before.dirtySnapshot ?? false}, after=${after.dirtySnapshot ?? false})`);
+  }
+  const gate = (label: string, b?: number, a?: number) => {
+    if (typeof b === "number" && typeof a === "number" && a > b) failures.push(`${label} rose ${b} -> ${a}`);
+  };
+  gate("integrity.misattributedNew", before.integrity?.misattributedNew, after.integrity?.misattributedNew);
+  gate("integrity.misattributedLegacy", before.integrity?.misattributedLegacy, after.integrity?.misattributedLegacy);
+  if (before.integrity?.misattributedNew === undefined && after.integrity?.misattributedNew === undefined) {
+    gate("integrity.misattributedDescriptions", before.integrity?.misattributedDescriptions, after.integrity?.misattributedDescriptions);
+  }
+  gate("integrity.duplicateTokenSetGroups", before.integrity?.duplicateTokenSetGroups, after.integrity?.duplicateTokenSetGroups);
+  gate("integrity.placeholderNames", before.integrity?.placeholderNames, after.integrity?.placeholderNames);
+  if (before.dbCounts && after.dbCounts && before.dbCounts.media !== after.dbCounts.media) {
+    console.log(`note: dbCounts.media differs (${before.dbCounts.media} -> ${after.dbCounts.media}); bases differ, compare with care`);
+  }
+  if (failures.length) {
+    console.error(`\nFAIL: ${failures.join("; ")}`);
     process.exit(1);
   }
 }
