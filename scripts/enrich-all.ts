@@ -17,6 +17,7 @@ import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
 import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit } from "../src/lib/gemini";
 import { resolveCharacterMatch, EXACT_TIER_RULES, canonicalNameKey } from "../src/lib/name-resolution";
+import { normalizeName } from "../src/lib/name-dedupe";
 import { acquireSyncLock, SYNC_LOCKS } from "../src/lib/sync-lock";
 import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
 import { validateTemporalBounds } from "../src/lib/temporal";
@@ -167,10 +168,13 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     anilistSynonyms = anilistDetail.synonyms ?? [];
     console.log(`[AniList] Ditemukan ${anilistDetail.characters.length} karakter.`);
 
-    // Upsert all characters from AniList to ensure images and aliases are accurate
+    // Upsert all characters from AniList to ensure images and aliases are accurate.
+    // Names are normalized first: AniList returns e.g. "Noritoshi  Kamo" /
+    // "Bang " — exact-name lookup missed the clean row and created a duplicate.
     for (const c of anilistDetail.characters) {
+      const cleanName = normalizeName(c.name);
       const existing = await prisma.character.findFirst({
-        where: { mediaId: media.id, name: c.name },
+        where: { mediaId: media.id, name: cleanName },
       });
 
       if (existing) {
@@ -186,7 +190,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         const created = await prisma.character.create({
           data: {
             mediaId: media.id,
-            name: c.name,
+            name: cleanName,
             aliases: c.aliases,
             imageUrl: c.imageUrl || "",
             introducedAtChapter: 1, // Will be refined by Gemini
@@ -223,7 +227,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           const created = await prisma.character.create({
             data: {
               mediaId: media.id,
-              name: rc.name,
+              name: normalizeName(rc.name),
               aliases: rc.aliases,
               imageUrl: rc.imageUrl || "",
               introducedAtChapter: 1,

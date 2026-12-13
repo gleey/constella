@@ -96,6 +96,21 @@ Executed against live DB (locks=0, audit before/after diff exit 0). Backup:
   | post-batch250 2026-12-13T01:25Z | 150 | 2143 | 52210 | n/a (pre-split) | n/a | n/a |
   | pre-batch1 (post-cleanup) 16:30Z | 150 | 2139 | 57031 | 0 | 0 | 0 |
   | post-batch1 17:07Z | 160 | 2227 | 56943 | 0 | 0 | 0 |
+  | post-batch2 20:05Z | 198 | 2675 | 56495 | 0 | 0 | 0 |
+
+  Batch2: `--only-missing-lore --max-llm-calls=500 --max-llm-attempts=650`
+  (500/500 calls, attempts/call 1.01, `SKIP-FUZZY` 0, ~2h38m wall).
+  Delta: withLore +38 media (0 lost), withDesc +448 chars, descNoProv 0.
+  First post-batch audit FAILED the diff gate: the AniList upsert in
+  `enrich-all.ts` matched names exactly, so AniList names with stray
+  whitespace ("Bang ", "Noritoshi  Kamo") created 4 duplicate rows
+  (`duplicateTokenSetGroups` 0→4, trailing/double-space names 0→4). All 4
+  were zero-lore with an identical clean twin (same aliases) — deleted
+  after backup (`/tmp/opencode/batch2-dup-backup.json`). Root cause fixed:
+  `normalizeName` applied before lookup/create in `enrich-all.ts` (both
+  create paths) and `auto-sync.ts`. Re-audit diff vs pre-batch2 exits 0;
+  a second idle audit is identical. Wave 1 remaining after batch2:
+  ~99 dedicated-wiki zero-lore media ≈ 1,300 calls ≈ 7 h at batch2 rate.
 
   Batch1 delta: withLore +10 media (0 lost), withDesc +88 chars,
   descNoProv still 0, diff exit 0. Two consecutive idle audits after the

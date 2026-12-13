@@ -249,7 +249,7 @@ export async function syncPopularMedia(limit = 12): Promise<{ count: number; med
           const newChar = await prisma.character.create({
             data: {
               mediaId: media.id,
-              name: cand.name,
+              name: normalizeName(cand.name),
               aliases: cand.aliases,
               imageUrl: finalImage || "",
               introducedAtChapter: cand.introducedAtChapter,
