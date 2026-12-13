@@ -491,6 +491,8 @@ Constella menyandarkan data pada sumber publik berikut dan wajib mencantumkan kr
 
 **Provenance:** setiap field yang ditulis pipeline sumber dicatat di `CharacterSourceProvenance` (source, field, lisensi, confidence). Sumber roster-only (AniList/Jikan/Kitsu/Bangumi) tidak pernah menulis field bab — `debutKnown` tetap `false`. Audit coverage read-only: `npx tsx -r dotenv/config scripts/audit-lore-coverage.ts`.
 
+**Jalur NO-GO (terbukti 2026-12-12, jangan dicoba ulang tanpa data baru):** halaman hub Fandom (vsbattles/koreanwebtoons/asurascans) — `Category:Characters` kosong dan section karakter interwiki hanya berisi 1 tokoh, roster yield 0/3 seri uji. Bangumi — pencarian judul Inggris tidak menemukan subjek yang cocok, yield 0/10 media 0-karakter; adapter tetap dorman dan `BANGUMI_ROSTER` tidak boleh diaktifkan global.
+
 Atribusi lengkap dapat dilihat pada halaman `/about` dan footer global yang tampil di seluruh halaman.
 
 ### Atribusi Teknologi
