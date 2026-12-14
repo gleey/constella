@@ -9,6 +9,7 @@ import {
   resolveCharacterMatch,
   resolveCharacterName,
   EXACT_TIER_RULES,
+  isSlotLikeName,
 } from "../src/lib/name-resolution";
 
 const cand = (name: string, aliases: string[] = []) => ({
@@ -75,4 +76,17 @@ test("ambiguous exact-tier (two rows canonical-equal) → null, never guessed", 
 test("empty/placeholder target → null", () => {
   assert.equal(resolveCharacterMatch("???", [cand("Someone")]), null);
   assert.equal(resolveCharacterMatch("   ", [cand("Someone")]), null);
+});
+
+// K5/F2: slot pseudo-characters copied across unrelated media.
+test("slot-like names detected (K3/K5 patterns)", () => {
+  for (const n of ["Arifureta1", "100M-Lives1", "Akanesasu Shōjo-2", "4 Billion-1", "2B"]) {
+    assert.equal(isSlotLikeName(n), true, n);
+  }
+});
+
+test("real names are not slot-like (allowlist + ordinary)", () => {
+  for (const n of ["Monster13", "BG9", "Deckman 5", "Kim Dokja", "Lee Yeon-Hee", "Apollo"]) {
+    assert.equal(isSlotLikeName(n), false, n);
+  }
 });

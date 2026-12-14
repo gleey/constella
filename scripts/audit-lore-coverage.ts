@@ -36,7 +36,9 @@ import {
   duplicateKeyTokens,
   isDuplicateAllowlisted,
   isPlaceholderName,
+  isSlotLikeName,
 } from "../src/lib/name-resolution";
+import { isMultiSeriesWiki } from "../src/lib/fandom";
 
 async function advisoryLockCount(): Promise<number> {
   const rows = await prisma.$queryRawUnsafe<Array<{ n: number }>>(
@@ -180,6 +182,8 @@ async function main() {
           cacheByTitle.get(m.title.toLowerCase().trim()) ??
           (m.wikiHost ? m.wikiHost.replace(/\.fandom\.com$/, "") : null);
         if (!value) return "none";
+        // K1/F2: a bare multi-series host is not a dedicated wiki.
+        if (isMultiSeriesWiki(value)) return "none";
         return value.includes("#") ? "hub" : "dedicated";
       };
 
@@ -334,6 +338,101 @@ async function main() {
           })()
         : undefined;
 
+      // K3 detectors (resolver-contamination plan F2/F3/F5/F7) — detail only.
+      type MajorityRow = { mediaId: string; mediaTitle: string; wikiHost: string | null; synthesisChars: number; fandomChars: number };
+      type SlotMediaRow = { mediaId: string; mediaTitle: string; slotChars: number; slotWithDesc: string[] };
+      let majoritySynthesisByMedia: MajorityRow[] | undefined;
+      let slotRoster: { chars: number; media: number; withDescChars: number; byMedia: SlotMediaRow[] } | undefined;
+      let sharedHostUnrelated: Array<{ host: string; titles: string[] }> | undefined;
+      let zeroGainRecurring: Array<{ mediaId: string; mediaTitle: string }> | undefined;
+      let attemptedEmptyIds: number[] | undefined;
+      if (detail) {
+        const mediaById = new Map(media.map((m) => [m.id, m]));
+        const descProvRows = await tx.characterSourceProvenance.findMany({
+          where: { field: "description" },
+          select: { characterId: true, source: true },
+        });
+        const charsBySourceMedia = new Map<string, Map<string, Set<string>>>();
+        for (const p of descProvRows) {
+          if (p.source !== "synthesis" && p.source !== "fandom") continue;
+          const owner = charById.get(p.characterId);
+          if (!owner) continue;
+          const bySource = charsBySourceMedia.get(owner.mediaId) ?? new Map<string, Set<string>>();
+          const set = bySource.get(p.source) ?? new Set<string>();
+          set.add(p.characterId);
+          bySource.set(p.source, set);
+          charsBySourceMedia.set(owner.mediaId, bySource);
+        }
+        majoritySynthesisByMedia = [...charsBySourceMedia.entries()]
+          .map(([mediaId, bySource]) => ({
+            mediaId,
+            mediaTitle: mediaTitleById.get(mediaId) ?? "?",
+            wikiHost: mediaById.get(mediaId)?.wikiHost ?? null,
+            synthesisChars: bySource.get("synthesis")?.size ?? 0,
+            fandomChars: bySource.get("fandom")?.size ?? 0,
+          }))
+          .filter((r) => r.synthesisChars >= 5 && r.synthesisChars >= r.fandomChars)
+          .sort((a, b) => b.synthesisChars - a.synthesisChars || a.mediaTitle.localeCompare(b.mediaTitle));
+
+        const slotByMedia = new Map<string, SlotMediaRow>();
+        let slotCharsTotal = 0;
+        let slotWithDescTotal = 0;
+        for (const c of allChars) {
+          if (!isSlotLikeName(c.name)) continue;
+          slotCharsTotal++;
+          const row =
+            slotByMedia.get(c.mediaId) ??
+            ({ mediaId: c.mediaId, mediaTitle: mediaTitleById.get(c.mediaId) ?? "?", slotChars: 0, slotWithDesc: [] } as SlotMediaRow);
+          row.slotChars++;
+          if (descByChar.has(c.id)) {
+            row.slotWithDesc.push(c.name);
+            slotWithDescTotal++;
+          }
+          slotByMedia.set(c.mediaId, row);
+        }
+        slotRoster = {
+          chars: slotCharsTotal,
+          media: slotByMedia.size,
+          withDescChars: slotWithDescTotal,
+          byMedia: [...slotByMedia.values()].sort((a, b) => b.slotChars - a.slotChars || a.mediaTitle.localeCompare(b.mediaTitle)),
+        };
+
+        const stop = new Set(["the", "of", "a", "an", "and", "to", "in"]);
+        const toksOf = (t: string) =>
+          new Set(t.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((x) => x.length > 2 && !stop.has(x)));
+        const byHost = new Map<string, string[]>();
+        for (const [title, value] of cacheByTitle) {
+          const bare = value.split("#")[0].replace(/\.fandom\.com$/, "").toLowerCase();
+          const arr = byHost.get(bare) ?? [];
+          arr.push(title);
+          byHost.set(bare, arr);
+        }
+        // Hub wikis (webtoon/vsbattles/…) host many series by design via
+        // `#Page` targets — only bare-host sharing counts as unrelated.
+        const HUB_HOSTS = new Set(["webtoon", "vsbattles", "asurascans", "koreanwebtoons"]);
+        sharedHostUnrelated = [...byHost.entries()]
+          .filter(([host, titles]) => titles.length >= 3 && !HUB_HOSTS.has(host))
+          .map(([host, titles]) => {
+            let common = toksOf(titles[0]);
+            for (const t of titles.slice(1)) common = new Set([...common].filter((x) => toksOf(t).has(x)));
+            return { host, titles, common: common.size };
+          })
+          .filter((r) => r.common === 0)
+          .map(({ host, titles }) => ({ host, titles: titles.sort() }))
+          .sort((a, b) => b.titles.length - a.titles.length || a.host.localeCompare(b.host));
+
+        const ZERO_GAIN_BASELINE = ["Existence", "Antidote", "The End Has Come"];
+        zeroGainRecurring = media
+          .filter((m) => ZERO_GAIN_BASELINE.includes(m.title) && !mediaIdsWithRealLore.has(m.id))
+          .map((m) => ({ mediaId: m.id, mediaTitle: m.title }));
+        try {
+          const raw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), ".enrich-attempted-empty.json"), "utf8")) as number[];
+          attemptedEmptyIds = Array.isArray(raw) ? raw : [];
+        } catch {
+          attemptedEmptyIds = [];
+        }
+      }
+
       const byType = (t: string) => media.filter((m) => m.type === t);
       const byKind = (k: "dedicated" | "hub" | "none") => media.filter((m) => wikiKind(m) === k);
       return {
@@ -398,6 +497,11 @@ async function main() {
                 misattributed: misattributedRows.sort((a, b) => a.mediaTitle.localeCompare(b.mediaTitle) || a.owner.localeCompare(b.owner)),
                 stubOnlyChars: stubOnlyList,
                 templateDescByMedia: templateByMedia,
+                majoritySynthesisByMedia,
+                slotRoster,
+                sharedHostUnrelated,
+                zeroGainRecurring,
+                attemptedEmptyIds,
               },
             }
           : {}),

@@ -76,6 +76,14 @@ const FANDOM_WIKI_OVERRIDES: Record<number, { fandomWiki: string; mainCharacters
   100994: { fandomWiki: "jigokuraku" },                    // Hell's Paradise: Jigokuraku
   117195: { fandomWiki: "oshinoko" },                      // [Oshi no Ko]
   31706:  { fandomWiki: "jojo" },                          // JoJo's Bizarre Adventure: Part 7
+  // C1 (resolver-contamination plan): every JoJo part on the franchise wiki;
+  // P5 previously resolved to a 47-byte stub host and synthesized instead.
+  33008:  { fandomWiki: "jojo" },                          // JoJo Part 5: Golden Wind
+  31517:  { fandomWiki: "jojo" },                          // JoJo Part 1: Phantom Blood
+  31630:  { fandomWiki: "jojo" },                          // JoJo Part 2: Battle Tendency
+  33006:  { fandomWiki: "jojo" },                          // JoJo Part 4: Diamond is Unbreakable
+  33009:  { fandomWiki: "jojo" },                          // JoJo Part 6: Stone Ocean
+  138072: { fandomWiki: "jojo" },                          // JoJOLands
   150836: { fandomWiki: "academys-undercover-professor" }, // The Academy's Undercover Professor
   130511: { fandomWiki: "the-player-who-cant-level-up" },  // The Player Who Can't Level Up
   151512: { fandomWiki: "damn-reincarnation" },            // My Blasted Reincarnated Life

@@ -10,9 +10,11 @@
  *  npx tsx -r dotenv/config scripts/enrich-all.ts [--mediaId=<id>] [--series=<slug>] [--resume] [--only-missing-lore] [--max-llm-calls=N] [--rewrite]
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import { prisma } from "../src/lib/prisma";
 import { fetchMediaDetail } from "../src/lib/anilist";
-import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage, formatWikiHost } from "../src/lib/fandom";
+import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage, formatWikiHost, isMultiSeriesWiki, isPrefixOnlyCandidate } from "../src/lib/fandom";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
 import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit, getLlmTimeouts, resetLlmTimeouts } from "../src/lib/gemini";
@@ -44,6 +46,27 @@ async function realCoverageCounts(): Promise<{ chars: number; media: number }> {
     where: { descriptions: { some: { ...realDescWhere } } },
   });
   return { chars, media: mediaGroups.length };
+}
+
+/** K4 (resolver-contamination plan F7): media whose whole candidate set
+ *  produced zero descriptions are persisted here and skipped by later
+ *  --only-missing-lore runs (deleting a line / the file re-enables retry). */
+const ATTEMPTED_EMPTY_FILE = path.resolve(process.cwd(), ".enrich-attempted-empty.json");
+
+export function loadAttemptedEmpty(): Set<number> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(ATTEMPTED_EMPTY_FILE, "utf8")) as number[];
+    return new Set(Array.isArray(raw) ? raw.filter((n) => Number.isInteger(n)) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function markAttemptedEmpty(anilistId: number): void {
+  const set = loadAttemptedEmpty();
+  if (set.has(anilistId)) return;
+  set.add(anilistId);
+  fs.writeFileSync(ATTEMPTED_EMPTY_FILE, JSON.stringify([...set].sort((a, b) => a - b), null, 2));
 }
 
 
@@ -388,7 +411,8 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       const wikiRes = await fetchCharacterWikitextSmart(
         config.fandomWiki,
         charName,
-        dbChar.aliases
+        dbChar.aliases,
+        media.title
       );
 
       sourcedDebut = wikiRes ? parseDebutFromWikitext(wikiRes.wikitext) : null;
@@ -674,6 +698,14 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     await new Promise((r) => setTimeout(r, 1500));
   }
 
+  // K4: a completed pass over real candidates that gained nothing (empty
+  // wikitext + synthesis returned 0 phases) must not loop every batch.
+  // Budget exhaustion mid-series is not evidence of emptiness — skip then.
+  if (priorityNames.length > 0 && charsGained === 0 && okChars + failedChars > 0 && !budget.exhausted) {
+    markAttemptedEmpty(config.anilistId);
+    console.log(`[SKIP-EMPTY] ${config.title}: 0 deskripsi dari ${priorityNames.length} kandidat — ditandai attempted-empty.`);
+  }
+
   console.log(
     `[DONE] ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} charsGained=${charsGained} llmCalls=${budget.calls - budgetStart} llmAttempts=${(budget.attempts ?? 0) - budgetAttemptsStart}`,
   );
@@ -749,17 +781,33 @@ async function main() {
       ]);
       if (charCount > 0 && descCount === 0) targetIds.push(String(c.anilistId));
     }
-    const keep = new Set(targetIds);
+    // K4: drop media a completed pass already proved empty (F7 loop guard).
+    const attemptedEmpty = loadAttemptedEmpty();
+    const keptIds = targetIds.filter((id) => !attemptedEmpty.has(Number(id)));
+    if (keptIds.length < targetIds.length) {
+      console.log(`[SKIP-EMPTY] ${targetIds.length - keptIds.length} seri attempted-empty dilewati.`);
+    }
+    const keep = new Set(keptIds);
     configs = configs.filter((c) => keep.has(String(c.anilistId)));
     console.log(`[ONLY-MISSING-LORE] ${configs.length} seri kandidat (karakter>0, deskripsi=0).`);
   }
   if ((resume || onlyMissingLore) && !targetId && !seriesSlug) {
     // Pilot order: dedicated Fandom wiki first (real wikitext → grounded
     // extraction), hub-page targets next, no-wiki last (synthesis only).
-    const rank = (w: string) => (!w ? 2 : w.includes("#") ? 1 : 0);
+    // K6: umbrella hosts rank as hubs at best, never dedicated; proven
+    // "the-…" prefix collisions ("the-genius") rank as no-wiki.
+    const rank = (c: SeriesMapping) => {
+      const w = c.fandomWiki;
+      if (!w) return 2;
+      if (w.includes("#")) return 1;
+      if (isMultiSeriesWiki(w)) return 1;
+      const sub = w.replace(/\.fandom\.com$/, "").toLowerCase();
+      if (sub.startsWith("the-") && isPrefixOnlyCandidate(c.title, sub)) return 2;
+      return 0;
+    };
     configs = configs
       .map((c, i) => ({ c, i }))
-      .sort((a, b) => rank(a.c.fandomWiki) - rank(b.c.fandomWiki) || a.i - b.i)
+      .sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i)
       .map(({ c }) => c);
   }
 

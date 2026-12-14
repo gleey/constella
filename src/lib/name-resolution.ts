@@ -120,6 +120,21 @@ const META_PAGE_NAMES: ReadonlySet<string> = new Set([
   "character popularity poll",
 ]);
 
+/**
+ * Slot-like roster names (plan K3/K5/F2): machine-generated pseudo-characters
+ * copied across unrelated media by cast ingest ("Arifureta1", "100M-Lives1",
+ * "Akanesasu Shōjo-2"). Verifiably real names stay allowlisted
+ * (Monster13 in Wind Breaker, BG9 in Bleach); "Deckman 5" never matches
+ * these patterns (digit separated by a space) so needs no entry.
+ */
+const SLOT_NAME_ALLOWLIST: ReadonlySet<string> = new Set(["monster13", "bg9"]);
+
+export function isSlotLikeName(name: string): boolean {
+  const n = name.trim().toLowerCase();
+  if (!n || SLOT_NAME_ALLOWLIST.has(n)) return false;
+  return /[a-z][0-9]+$/.test(n) || /[a-z]-[0-9]+$/.test(n) || /^[0-9]+[a-z]/.test(n);
+}
+
 export function isMetaPageName(name: string): boolean {
   const n = name.trim().toLowerCase();
   return META_PAGE_NAMES.has(n) || /^character \d+ \(needs review\)$/.test(n);

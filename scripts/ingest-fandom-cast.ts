@@ -9,10 +9,11 @@
  */
 
 import { prisma } from "../src/lib/prisma";
-import { fetchFandomCategoryCharactersPaginated } from "../src/lib/fandom";
+import { fetchFandomCategoryCharactersPaginated, isMultiSeriesWiki } from "../src/lib/fandom";
 import { fetchAltCharacterRoster, type AltSourceName } from "../src/lib/alt-sources";
 import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
 import { canonicalizeName, shouldMergeCharacters } from "../src/lib/name-dedupe";
+import { isSlotLikeName } from "../src/lib/name-resolution";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { buildSeriesConfigs } from "./series-config";
 
@@ -42,8 +43,12 @@ async function main() {
     if (!media) continue;
     if (emptyOnly && media._count.characters > 0) continue;
 
-    // Primary source: the series' own Fandom wiki category.
-    if (config.fandomWiki) {
+    // K5/F2: a multi-series host's category is every series' cast mixed —
+    // never ingest it as this series' roster.
+    if (config.fandomWiki && isMultiSeriesWiki(config.fandomWiki)) {
+      console.log(`\n[CAST-BLOCK] ${config.title}: host multi-seri ${config.fandomWiki} — cast Fandom dilewati, sumber alternatif dipakai.`);
+    } else if (config.fandomWiki) {
+      // Primary source: the series' own Fandom wiki category.
       console.log(`\n=== [CAST] ${config.title} (${config.fandomWiki}.fandom.com) ===`);
       const cast = await fetchFandomCategoryCharactersPaginated(config.fandomWiki, limit);
       if (cast && cast.length > 0) {
@@ -118,6 +123,13 @@ async function upsertCast(
   for (const person of cast) {
     if (!person?.name || !person.name.trim()) continue;
     const cleanName = person.name.trim();
+    // K5/F2: slot pseudo-characters ("Arifureta1") are cast-list artifacts
+    // copied across unrelated media, never real roster members.
+    if (isSlotLikeName(cleanName)) {
+      console.log(`  [SKIP-SLOT] ${cleanName}`);
+      skipped++;
+      continue;
+    }
     const incomingAliases = (person.aliases ?? []).filter(Boolean);
 
     const existingChar = existing.find(

@@ -207,6 +207,51 @@ async function findWikiFromHub(seriesTitle: string, synonyms: string[] = []): Pr
 const HUB_WIKIS = ["webtoon", "vsbattles", "asurascans", "koreanwebtoons"] as const;
 
 /**
+ * Multi-series wikis: one wiki hosting many unrelated series (plan K1/F2).
+ * A bare subdomain here is never a dedicated wiki, however well a series
+ * page matches inside it. Named in the scorer comments long before this
+ * blocklist existed; classification (audit wikiKind, enrich rank, cast
+ * ingest) must treat them as hub-at-best.
+ */
+export const MULTI_SERIES_WIKIS = ["animax", "isekai", "otome-isekai", "mysingingmonsters"] as const;
+
+export function isMultiSeriesWiki(target: string): boolean {
+  const { subdomain } = parseWikiTarget(target || "");
+  return (MULTI_SERIES_WIKIS as readonly string[]).includes(subdomain.toLowerCase());
+}
+
+/**
+ * Prefix-only candidate (plan K1/F3): the guessed subdomain is just the
+ * first 2+ slug tokens of a longer title ("the-genius" for "The Genius
+ * Prince's Guide…"), so it is shared by every unrelated title with that
+ * opening. Single-token brands ("jojo" for JoJo Part 3) and full slugs are
+ * not prefix-only. Such candidates need sitename/content proof in probing.
+ */
+export function isPrefixOnlyCandidate(seriesTitle: string, cand: string): boolean {
+  const slugTokens = seriesTitle
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .split("-")
+    .filter(Boolean);
+  const { subdomain } = parseWikiTarget(cand || "");
+  const candTokens = subdomain.toLowerCase().split("-").filter(Boolean);
+  if (candTokens.length < 2 || candTokens.length >= slugTokens.length) return false;
+  return candTokens.every((t, i) => slugTokens[i] === t);
+}
+
+/** Franchise → parent wiki for K2 fallback (stub wiki → real franchise wiki). */
+export const FRANCHISE_PARENT_WIKIS: Record<string, string> = {
+  "jojo-no-kimyou-na-bouken-ougon-no-kaze": "jojo",
+};
+
+export function franchiseParentFor(target: string): string | null {
+  const { subdomain } = parseWikiTarget(target || "");
+  return FRANCHISE_PARENT_WIKIS[subdomain.toLowerCase()] ?? null;
+}
+
+/**
  * Probes multi-series hub wikis using OpenSearch to find pages for series
  * without dedicated wikis (e.g. webtoon#PIGPEN, vsbattles#God_of_Blackfield).
  */
@@ -867,6 +912,9 @@ export async function discoverWikiViaUnifiedSearch(
       // wrong franchise's cast — exactly how the Bastard manhwa ended up with
       // the "Bastard!!" manga cast. Hub whitelists are exempt: they aggregate
       // anime/webtoon content by construction.
+      // K1/F2: multi-series wikis host a page for almost any series, so a
+      // hit there proves nothing about identity.
+      if (isMultiSeriesWiki(hit.subdomain)) continue;
       const isHub = (HUB_WIKIS as readonly string[]).includes(hit.subdomain);
       if (!isHub) {
         const vertical = (hit.wikiHub || hit.hub || "").toLowerCase();
@@ -982,6 +1030,7 @@ export async function discoverWikiViaUnifiedSearch(
   }
 
   for (const candidate of ranked.slice(0, 3)) {
+    if (isMultiSeriesWiki(candidate.subdomain)) continue;
     if (candidate.score < MIN_SCORE) break;
 
     // Hub wikis need a concrete page title to be useful.
@@ -1056,7 +1105,13 @@ export async function resolveFandomWikiSubdomain(
 ): Promise<string | null> {
   const cacheKey = `${seriesTitle.toLowerCase().trim()}::${minAnilistCharacters}`;
   if (wikiSubdomainCache.has(cacheKey)) {
-    return wikiSubdomainCache.get(cacheKey) ?? null;
+    const cached = wikiSubdomainCache.get(cacheKey) ?? null;
+    // K1: a bare multi-series entry is a known-wrong classification, not a
+    // result. Fall through and re-resolve (the cleaned cache drops these
+    // anyway; this guards any stale copy).
+    if (!(cached && !cached.includes("#") && isMultiSeriesWiki(cached))) {
+      return cached;
+    }
   }
 
   // 1. Check known mappings first
@@ -1361,6 +1416,7 @@ export async function resolveFandomWikiSubdomain(
     isSingleWordFallback: boolean;
   } | null> {
     if (Date.now() > probeDeadline) return null;
+    if (isMultiSeriesWiki(cand)) return null;
     const isSingleWordFallback = singleWordCandidates.has(cand);
     // If we already found a decent match, skip short acronyms (likely false positives)
     // Note: this check is done outside since bestCand/maxArticles are shared state.
@@ -1432,6 +1488,17 @@ export async function resolveFandomWikiSubdomain(
 
       // Single-word fallbacks additionally require content verification
       if (isSingleWordFallback && !isVerified) return null;
+
+      // K1/F3: a prefix-only guess ("the-genius") must prove identity beyond
+      // a shared opening — verified content AND sitename token coverage of
+      // the full title (or an exact sitename). Partial overlap is the
+      // collision that mapped 7 unrelated titles onto one wiki.
+      if (isPrefixOnlyCandidate(seriesTitle, cand)) {
+        const covered = titleWordTokens.filter(wordsMatch).length;
+        const coverage = covered / Math.max(1, titleWordTokens.length);
+        const exactSite = siteNorm === normalizeTitleForMatch(seriesTitle);
+        if (!isVerified || (!exactSite && coverage < 0.8)) return null;
+      }
 
       return { cand, articles, isVerified, isSingleWordFallback };
     } catch {
@@ -1855,6 +1922,7 @@ export async function fetchCharacterWikitextSmart(
   wikiSubdomain: string,
   name: string,
   aliases: string[] = [],
+  seriesTitle = "",
 ): Promise<{ title: string; wikitext: string } | null> {
   let foundTitle: string | null = null;
   let mainText: string | null = null;
@@ -1925,6 +1993,27 @@ export async function fetchCharacterWikitextSmart(
         }
       }
       if (foundTitle) break;
+    }
+  }
+
+  // K2 (master plan 1.4/T1): a stub/partial wiki resolved for this series
+  // (JoJo Part 5 page = 47 bytes) or a missing page falls back to the
+  // franchise parent wiki before the caller synthesizes. Exact/alias only;
+  // the parent's own search tiers are not repeated.
+  // ponytail: parent map is config-only (JoJo); extend FRANCHISE_PARENT_WIKIS when another stub host is proven.
+  const parentWiki = franchiseParentFor(wikiSubdomain);
+  if (parentWiki && (!mainText || mainText.length <= 500)) {
+    for (const title of [name, ...aliases].filter(Boolean)) {
+      let text: string | null = null;
+      try {
+        text = await fetchWikitext(parentWiki, title);
+      } catch {
+        text = null;
+      }
+      if (text && text.length > (mainText?.length ?? 0)) {
+        console.log(`[FALLBACK] ${seriesTitle || name}: ${parseWikiTarget(wikiSubdomain).subdomain} → ${parentWiki} (${text.length})`);
+        return { title, wikitext: text };
+      }
     }
   }
 

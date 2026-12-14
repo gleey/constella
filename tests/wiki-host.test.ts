@@ -4,7 +4,7 @@
  * Run: npx tsx -r dotenv/config tests/wiki-host.test.ts
  */
 import assert from "node:assert";
-import { apiUrl, apiUrlForHost, formatWikiHost, isValidWikiTarget, parseWikiTarget } from "../src/lib/fandom";
+import { apiUrl, apiUrlForHost, formatWikiHost, franchiseParentFor, isMultiSeriesWiki, isPrefixOnlyCandidate, isValidWikiTarget, parseWikiTarget } from "../src/lib/fandom";
 
 // Legacy bare subdomain unchanged.
 assert.deepEqual(parseWikiTarget("solo-leveling"), { subdomain: "solo-leveling", pageTitle: undefined });
@@ -54,5 +54,30 @@ assert.equal(apiUrlForHost("koreanwebtoons.fandom.com#Becoming_the_Monarch"), "h
 assert.equal(apiUrl("koreanwebtoons.fandom.com#Becoming_the_Monarch"), "https://koreanwebtoons.fandom.com/api.php");
 // Generic host keeps its shape (no .fandom.com suffix appended).
 assert.equal(formatWikiHost("en.wikipedia.org#Naruto"), "en.wikipedia.org#Naruto");
+
+// K1/F2: multi-series hosts are never dedicated, in any stored form.
+assert.equal(isMultiSeriesWiki("isekai"), true);
+assert.equal(isMultiSeriesWiki("isekai.fandom.com"), true);
+assert.equal(isMultiSeriesWiki("animax"), true);
+assert.equal(isMultiSeriesWiki("otome-isekai"), true);
+assert.equal(isMultiSeriesWiki("mysingingmonsters"), true);
+assert.equal(isMultiSeriesWiki("jojo"), false);
+assert.equal(isMultiSeriesWiki("deathnote"), false);
+assert.equal(isMultiSeriesWiki("webtoon#PIGPEN"), false);
+
+// K1/F3: prefix-only guesses (first 2+ slug tokens of a longer title) flag;
+// legitimate shared-franchise and single-token brands do not.
+assert.equal(isPrefixOnlyCandidate("The Genius Prince's Guide to Raising a Nation Out of Debt", "the-genius"), true);
+assert.equal(isPrefixOnlyCandidate("The Perfect Curse", "the-perfect"), true);
+assert.equal(isPrefixOnlyCandidate("Love Me, Love Me Not", "love-me"), true);
+assert.equal(isPrefixOnlyCandidate("JoJo's Bizarre Adventure Part 3: Stardust Crusaders", "jojo"), false);
+assert.equal(isPrefixOnlyCandidate("Death Note", "deathnote"), false);
+assert.equal(isPrefixOnlyCandidate("Tokyo Ghoul", "tokyoghoul"), false);
+assert.equal(isPrefixOnlyCandidate("The Genius Prince's Guide", "the-genius-prince"), true);
+
+// K2: stub host → franchise parent; ordinary hosts have no parent.
+assert.equal(franchiseParentFor("jojo-no-kimyou-na-bouken-ougon-no-kaze.fandom.com"), "jojo");
+assert.equal(franchiseParentFor("jojo"), null);
+assert.equal(franchiseParentFor("isekai"), null);
 
 console.log("wiki-host tests passed");
