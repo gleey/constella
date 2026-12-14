@@ -99,6 +99,7 @@ Executed against live DB (locks=0, audit before/after diff exit 0). Backup:
   | post-batch2 20:05Z | 198 | 2675 | 56495 | 0 | 0 | 0 |
   | post-batch3 23:08Z | 232 | 3171 | 55999 | 0 | 0 | 0 |
   | post-batch4 2026-12-14T02:15Z | 268 | 3652 | 55518 | 0 | 0 | 0 |
+  | post-batch5 2026-12-14T10:59Z | 303 | 4142 | 55028 | 0 | 0 | 0 |
 
   Batch2: `--only-missing-lore --max-llm-calls=500 --max-llm-attempts=650`
   (500/500 calls, attempts/call 1.01, `SKIP-FUZZY` 0, ~2h38m wall).
@@ -130,6 +131,18 @@ Executed against live DB (locks=0, audit before/after diff exit 0). Backup:
   whitespace regressions); second idle audit identical. Wave 1 remaining
   after batch4 (probe): 73 dedicated-wiki zero-lore media (67 MANGA +
   6 MANHWA), 4,961 chars ≈ 2 batches ≈ 5–6 h at batch4 rate.
+
+  Batch5: same command (500/500 calls, attempts 513/650 = 1.03/call,
+  `SKIP-FUZZY` 0, 475 provider successes, 10 Freepi timeouts absorbed by
+  fallback). Delta: withLore +35 media (0 lost), withDesc +490 chars,
+  misNew 0, dupTokenSet 0, placeholders 0. Diff gate passed on first
+  post-batch audit; second idle audit identical; web HTTP 200.
+  Wave 1 remaining after batch5 (live probe by wikiHost class):
+  dedicated 52 media / 3,345 chars, hub 18 / 112, no-wiki 1,799 / 36,455
+  (zero-lore). At ~490 described chars per 500-call batch, closing the
+  dedicated backlog alone is ≈7 batches — the earlier "≈2 batches"
+  estimate undercounted chars per media. One batch at a time, gate after
+  each.
 
   Batch1 delta: withLore +10 media (0 lost), withDesc +88 chars,
   descNoProv still 0, diff exit 0. Two consecutive idle audits after the
@@ -236,9 +249,10 @@ lore); all figures below were re-probed live post-batch4.
 - **Still open by design.** No bulk synthesis of the no-wiki universe and no
   20+ roster band work before per-media hit-rate is proven in a real batch;
   band 1–4 (169 media/418 chars) and 5–9 (154/1044) have low Wikipedia
-  section rates, so expected yield there stays synthesis-bound. Wave 1 close-out
-  (73 dedicated-wiki media ≈ 2 batches ≈ 5–6 h) remains the next batch —
-  run after this commit lands, one batch at a time, with post-batch audit gate.
+  section rates, so expected yield there stays synthesis-bound. Batch5 ran
+  after this commit (see batch table): +35 media, +490 chars. Dedicated
+  backlog after batch5 is 52 media / 3,345 chars ≈ 7 batch-500s; run one
+  batch at a time, with post-batch audit gate.
 
 Verification for this wave-2 session: `tsc --noEmit` clean, tests 47/47,
 audit idle (`dirtySnapshot=false`), diff vs post-batch4 snapshot exit 0
