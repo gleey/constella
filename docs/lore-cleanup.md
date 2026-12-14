@@ -98,6 +98,7 @@ Executed against live DB (locks=0, audit before/after diff exit 0). Backup:
   | post-batch1 17:07Z | 160 | 2227 | 56943 | 0 | 0 | 0 |
   | post-batch2 20:05Z | 198 | 2675 | 56495 | 0 | 0 | 0 |
   | post-batch3 23:08Z | 232 | 3171 | 55999 | 0 | 0 | 0 |
+  | post-batch4 2026-12-14T02:15Z | 268 | 3652 | 55518 | 0 | 0 | 0 |
 
   Batch2: `--only-missing-lore --max-llm-calls=500 --max-llm-attempts=650`
   (500/500 calls, attempts/call 1.01, `SKIP-FUZZY` 0, ~2h38m wall).
@@ -122,6 +123,13 @@ Executed against live DB (locks=0, audit before/after diff exit 0). Backup:
   to the exact-tier resolver before creating a row. Re-audit diff exit 0,
   second idle audit identical. Wave 1 remaining after batch3: ~65
   dedicated-wiki zero-lore media ≈ 950 calls ≈ 2 batches ≈ 5 h.
+
+  Batch4: same command (500/500 calls, attempts/call 1.00, `SKIP-FUZZY` 0).
+  Delta: withLore +36 media (0 lost), withDesc +481 chars, descNoProv 0.
+  Diff gate passed on the first post-batch audit (no duplicate-name or
+  whitespace regressions); second idle audit identical. Wave 1 remaining
+  after batch4 (probe): 73 dedicated-wiki zero-lore media (67 MANGA +
+  6 MANHWA), 4,961 chars ≈ 2 batches ≈ 5–6 h at batch4 rate.
 
   Batch1 delta: withLore +10 media (0 lost), withDesc +88 chars,
   descNoProv still 0, diff exit 0. Two consecutive idle audits after the
