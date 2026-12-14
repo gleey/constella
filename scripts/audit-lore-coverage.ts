@@ -127,15 +127,36 @@ async function main() {
       // Provenance gap: characters WITH descriptions but no description-field
       // provenance row (written before provenance existed, or a lost write).
       let withDescNoProvenance = 0;
+      // Wave2 decision prereq: per-source share of described characters, so a
+      // synthesis/wikipedia rise is visible instead of hiding in totals.
+      // Bucket "none" = described but no description-field provenance row.
+      // A character with provenance from several sources counts in each.
+      let loreBySource: Record<string, number> = {};
+      let loreMultiSourceChars = 0;
       const charIdsWithDesc = new Set(charsWithDesc.map((d) => d.characterId));
       try {
         const descProv = await tx.characterSourceProvenance.findMany({
           where: { field: "description" },
-          distinct: ["characterId"],
-          select: { characterId: true },
+          select: { characterId: true, source: true },
         });
-        const provIds = new Set(descProv.map((p) => p.characterId));
-        withDescNoProvenance = [...charIdsWithDesc].filter((id) => !provIds.has(id)).length;
+        const srcByChar = new Map<string, Set<string>>();
+        for (const p of descProv) {
+          const s = srcByChar.get(p.characterId) ?? new Set<string>();
+          s.add(p.source);
+          srcByChar.set(p.characterId, s);
+        }
+        withDescNoProvenance = [...charIdsWithDesc].filter((id) => !srcByChar.has(id)).length;
+        const counts = new Map<string, number>();
+        for (const cid of charIdsWithDesc) {
+          const srcs = srcByChar.get(cid);
+          if (!srcs || srcs.size === 0) {
+            counts.set("none", (counts.get("none") ?? 0) + 1);
+          } else {
+            if (srcs.size > 1) loreMultiSourceChars++;
+            for (const s of srcs) counts.set(s, (counts.get(s) ?? 0) + 1);
+          }
+        }
+        loreBySource = Object.fromEntries([...counts.entries()].sort((a, b) => b[1] - a[1]));
       } catch {
         withDescNoProvenance = -1; // unknown (stale client)
       }
@@ -294,6 +315,8 @@ async function main() {
         provenance: provenanceGroup
           .map((g) => ({ source: g.source, field: g.field, rows: g._count._all }))
           .sort((a, b) => b.rows - a.rows),
+        loreBySource,
+        loreMultiSourceChars,
         duplicateNameGroups: dupGroups.length,
         integrity: {
           misattributedDescriptions,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   ALT_SOURCE_META,
+  extractWikipediaCharactersSectionText,
   fetchBangumiCharacterRoster,
   parseBangumiCharacters,
   pickBangumiSubject,
@@ -72,6 +73,28 @@ async function main() {
   assert.ok(seenUrls.some((u) => u.includes("/v0/search/subjects")), seenUrls.join(","));
   assert.ok(!seenUrls.some((u) => u.includes("subject_type")), seenUrls.join(","));
   assert.ok(seenBodies.some((b) => b.includes('"type":[1]')), seenBodies.join(","));
+
+  // Wikipedia prose layout (wave-2 pilot): whole Characters section is mined
+  // when there are no per-character headings/definition lists.
+  const proseArticle = [
+    "Intro paragraph about the series with enough length to be realistic filler text here.",
+    "== Plot ==",
+    "Plot text that must not leak into the characters section at all, filler filler filler.",
+    "== Characters ==",
+    "'''Ren Aoki''' is the protagonist, a student who transfers schools in spring and meets everyone.",
+    "=== Supporting ===",
+    "Mio Tanaka is his classmate and friend who helps him join the newspaper club in episode two.",
+    "== Reception ==",
+    "Reception text must be excluded because it sits after the characters section ends here.",
+    "",
+  ].join("\n");
+  const proseSection = extractWikipediaCharactersSectionText(proseArticle) ?? "";
+  assert.ok(proseSection.includes("Ren Aoki"), "prose section keeps Ren Aoki");
+  assert.ok(proseSection.includes("Mio Tanaka"), "prose section keeps level-3 subsection");
+  assert.ok(!proseSection.includes("Plot text"), "prose section stops before Plot leakage");
+  assert.ok(!proseSection.includes("Reception text"), "prose section stops at next level-2 heading");
+  assert.equal(extractWikipediaCharactersSectionText("== Plot ==\nNo characters heading here at all."), null);
+  assert.equal(extractWikipediaCharactersSectionText("== Characters ==\nToo short."), null);
 
   console.log("bangumi-roster tests passed");
 }

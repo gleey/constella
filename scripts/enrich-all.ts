@@ -376,7 +376,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         if (overBudget()) break;
         const cleaned = cleanWikitextForLLM(wikiRes.wikitext, 12000);
         console.log(`[Fandom] Menemukan wikitext untuk "${wikiRes.title}" (${wikiRes.wikitext.length} chars, dibersihkan jadi ${cleaned.length} chars).`);
-        console.log(`[Gemini] Mengekstrak data temporal dengan Gemini API...`);
+        console.log(`[Ekstraksi] Mengekstrak data temporal via rantai provider (provider nyata di log attempt)...`);
         parsed = await parseCharacterWikitext(
           cleaned,
           dbChar.name,
@@ -424,7 +424,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     if (!parsed) {
       if (overBudget()) break;
       try {
-        console.log(`[Gemini] Menggunakan ekstraksi lore terarah untuk ${charName}...`);
+        console.log(`[Ekstraksi] Menggunakan ekstraksi lore terarah (sintesis) untuk ${charName}...`);
         parsed = await synthesizeLoreViaGemini(charName, media.title, media.totalChapters, allNamesList);
         loreSource = "synthesis";
       } catch (err: unknown) {
@@ -680,6 +680,17 @@ async function main() {
   resetLlmRequestAttempts();
   setLlmAttemptLimit(maxLlmAttempts ?? null);
 
+  // Wave2 item7 (plan 5.3 moved earlier): hold the LORE advisory lock from
+  // BEFORE the initial resolution stage (buildSeriesConfigs resolves wiki
+  // subdomains for minutes and writes wikiHost). Previously the lock was
+  // taken after resolution, so a running batch looked idle ("lock bebas")
+  // and a second batch could start meanwhile.
+  const lock = await acquireSyncLock(SYNC_LOCKS.LORE);
+  if (!lock.acquired) {
+    console.error("[LOCK] LORE sync lock sedang dipegang proses lain. Batch dibatalkan.");
+    process.exit(2);
+  }
+
   let configs = await buildSeriesConfigs(targetId);
   if (seriesSlug) {
     configs = configs.filter((c) => slugify(c.title) === seriesSlug || String(c.anilistId) === seriesSlug);
@@ -712,13 +723,6 @@ async function main() {
       .map(({ c }) => c);
   }
 
-  // Plan 5.3: hold the LORE advisory lock so "lock bebas" actually means no
-  // lore sync is running, and the in-app daemon never writes concurrently.
-  const lock = await acquireSyncLock(SYNC_LOCKS.LORE);
-  if (!lock.acquired) {
-    console.error("[LOCK] LORE sync lock sedang dipegang proses lain. Batch dibatalkan.");
-    process.exit(2);
-  }
   try {
     for (const config of configs) {
       if (targetId && config.anilistId !== targetId) continue;

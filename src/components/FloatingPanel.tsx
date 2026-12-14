@@ -5,6 +5,14 @@ import type { GraphNode, GraphEdge, GraphFaction } from "@/lib/types";
 import { relationCategoryColor, relationTypesFor } from "@/lib/relations";
 import SpoilerToggle from "./SpoilerToggle";
 
+const SOURCE_LABELS: Record<string, string> = {
+  fandom: "Fandom wiki",
+  wikipedia: "Wikipedia",
+  kitsu: "Kitsu",
+  synthesis: "AI summary",
+  legacy: "Legacy data",
+};
+
 interface FloatingPanelProps {
   node: GraphNode | null;
   chapter: number;
@@ -225,6 +233,15 @@ export default function FloatingPanel({
                   />
                 ) : (
                   <p className="text-slate-200 leading-relaxed">{node.description.text}</p>
+                )}
+                {node.description.source && (
+                  <p className="mt-1.5 text-[10px] text-slate-500">
+                    Source:{" "}
+                    {node.description.source
+                      .split(" + ")
+                      .map((s) => SOURCE_LABELS[s] ?? s)
+                      .join(" + ")}
+                  </p>
                 )}
               </div>
             ) : (

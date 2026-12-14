@@ -138,7 +138,7 @@ export async function GET(
   const mediaRelations = normalizeRelations(media.relations);
   const relatedIds = [...(await relatedMediaIds(mediaRelations)).values()];
 
-  const [relatedChars, allDescs, allMemberships, relationships] = await Promise.all([
+  const [relatedChars, allDescs, allMemberships, relationships, descProvenance] = await Promise.all([
     relatedIds.length > 0
       ? prisma.character.findMany({
           where: { mediaId: { in: relatedIds } },
@@ -178,6 +178,13 @@ export async function GET(
         isSensitive: true,
       },
     }),
+    // Description provenance per character (wave-2 prereq: source visible to
+    // users). One entry per (character, source); joined below when several.
+    prisma.characterSourceProvenance.findMany({
+      where: { characterId: { in: characterIdList }, field: "description" },
+      select: { characterId: true, source: true },
+      orderBy: { source: "asc" },
+    }),
   ]);
 
   // Only source-assigned protagonists qualify; degree does not establish narrative role.
@@ -186,10 +193,21 @@ export async function GET(
     .sort((a, b) => a.introducedAtChapter - b.introducedAtChapter || a.name.localeCompare(b.name))[0] ?? null;
 
   // ── Descriptions: deterministic pick per character ───────────────────
-  const descByChar = new Map<string, { text: string; isSensitive: boolean }>();
+  const descSourceByChar = new Map<string, string[]>();
+  for (const p of descProvenance) {
+    const arr = descSourceByChar.get(p.characterId) ?? [];
+    if (!arr.includes(p.source)) arr.push(p.source);
+    descSourceByChar.set(p.characterId, arr);
+  }
+  const descByChar = new Map<string, { text: string; isSensitive: boolean; source: string | null }>();
   for (const d of allDescs) {
     if (!descByChar.has(d.characterId)) {
-      descByChar.set(d.characterId, { text: d.text, isSensitive: d.isSensitive });
+      const srcs = descSourceByChar.get(d.characterId);
+      descByChar.set(d.characterId, {
+        text: d.text,
+        isSensitive: d.isSensitive,
+        source: srcs && srcs.length > 0 ? srcs.join(" + ") : null,
+      });
     }
   }
 

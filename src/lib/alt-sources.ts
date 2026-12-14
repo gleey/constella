@@ -190,8 +190,12 @@ async function findWikipediaCharacterPageUncached(
     );
     if (!isListArticle && !hasCharactersSection) continue;
 
-    // A usable character article must actually enumerate cast members.
-    if (extractWikipediaCharacterNames(wikitext).length < 3) continue;
+    // A usable character article must enumerate cast members either as
+    // structured entries (headings/definition lists) or as a prose
+    // Characters section the LLM extractor can mine per character.
+    const names = extractWikipediaCharacterNames(wikitext);
+    const proseSection = extractWikipediaCharactersSectionText(wikitext);
+    if (names.length < 3 && (proseSection?.length ?? 0) < 200) continue;
 
     return {
       pageTitle: page.title!,
@@ -219,7 +223,9 @@ async function findWikipediaCharacterPageUncached(
 
     const wikitext = await fetchWikipediaWikitext(hit.title);
     if (!wikitext) continue;
-    if (extractWikipediaCharacterNames(wikitext).length < 3) continue;
+    const names = extractWikipediaCharacterNames(wikitext);
+    const proseSection = extractWikipediaCharactersSectionText(wikitext);
+    if (names.length < 3 && (proseSection?.length ?? 0) < 200) continue;
     return {
       pageTitle: hit.title,
       url: `https://en.wikipedia.org/wiki/${encodeURIComponent(hit.title.replace(/ /g, "_"))}`,
@@ -486,6 +492,45 @@ export function extractWikipediaCharacterSection(
   return null;
 }
 
+/**
+ * Extract the whole prose "Characters" section from a Wikipedia article.
+ *
+ * Many series articles do not use per-character headings or definition lists;
+ * instead the cast is described in flowing paragraphs under a single
+ * "Characters" heading (wave-2 pilot: median section ≈3.5k chars, 0.0 bold
+ * names on most hits). The per-character extractor above finds nothing there,
+ * so the caller hands this whole section to the same targeted LLM extractor
+ * used for Fandom wikitext, which isolates the requested character.
+ *
+ * Returns the section body (including level-3 subsections) or null when no
+ * Characters heading exists or the body is too short to mine.
+ */
+export function extractWikipediaCharactersSectionText(wikitext: string): string | null {
+  const lines = wikitext.split("\n");
+  let start = -1;
+  let headingLevel = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(={2,5})\s*([^=]+?)\s*\1$/);
+    if (!m) continue;
+    const title = m[2].trim().toLowerCase();
+    // Accept "Characters", "Main characters", "Major characters", etc.
+    if (!/(^|\s)characters$/.test(title)) continue;
+    start = i + 1;
+    headingLevel = m[1].length;
+    break;
+  }
+  if (start < 0) return null;
+
+  const body: string[] = [];
+  for (let i = start; i < lines.length; i++) {
+    const m = lines[i].match(/^(={2,5})\s*([^=]+?)\s*\1$/);
+    if (m && m[1].length <= headingLevel) break;
+    body.push(lines[i]);
+  }
+  const text = body.join("\n").trim();
+  return text.length >= 200 ? text : null;
+}
+
 // ---------------------------------------------------------------------------
 // Kitsu
 // ---------------------------------------------------------------------------
@@ -731,6 +776,23 @@ export async function fetchAltCharacterText(
           pageTitle: page.pageTitle,
           text: section.text,
         };
+      }
+      // Prose layout: no per-character entry. Hand the whole Characters
+      // section to the targeted extractor, but only when the target name
+      // actually appears in it — otherwise the call would mine relatives'
+      // lore for the wrong person.
+      const prose = extractWikipediaCharactersSectionText(page.wikitext);
+      if (prose) {
+        const hayTokens = new Set(normTitle(prose).split(" ").filter(Boolean));
+        const nameTokens = normTitle(characterName).split(" ").filter(Boolean);
+        if (nameTokens.length > 0 && nameTokens.every((t) => hayTokens.has(t))) {
+          return {
+            source: "wikipedia",
+            attribution: `Wikipedia, "${page.pageTitle}" (CC BY-SA 4.0)`,
+            pageTitle: page.pageTitle,
+            text: prose,
+          };
+        }
       }
     }
   } catch {

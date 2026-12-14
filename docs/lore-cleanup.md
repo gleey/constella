@@ -181,3 +181,65 @@ Executed against live DB (locks=0, audit before/after diff exit 0). Backup:
   match the live DB; all verdicts above are from per-row probes, not the plan.
 - Catalog sync was still running during B1–B4 (`dirtySnapshot`); one husk it
   created mid-run was merged in a second B3 pass. Re-check duplicates at idle.
+
+## Wave-2 decision — executed prerequisites + Wikipedia pilot (2026-12-14)
+
+Plan: `constella-lore-wave2-decision.md` (draft, Opsi A pilot first). The
+plan's price/ceiling numbers were superseded by batch4 (268 media with
+lore); all figures below were re-probed live post-batch4.
+
+- **Prereq 1 — per-source lore share in audit.** `scripts/audit-lore-coverage.ts`
+  now reports top-level `loreBySource` + `loreMultiSourceChars` (described
+  characters counted per description-field source; `none` bucket when no
+  provenance row). Live post-batch4: `fandom 2183 (59.8%), legacy 1364
+  (37.3%), synthesis 90 (2.5%), wikipedia 16 (0.4%), kitsu 2 (0.1%)`,
+  multi-source 3 of 3652 described characters. The legacy 1364 are rows whose
+  only description provenance is the literal `legacy` source.
+- **Prereq 2 — source visible to users.** Graph API nodes now carry
+  `description.source` (joined when multi-source); `FloatingPanel` renders
+  "Source: Fandom wiki / Wikipedia / …" under the bio. Recorded-only before.
+- **Legacy quality audit (read-only, nothing deleted).** Legacy-only bucket
+  (1361 chars): median text 448 chars, 21% <200 chars, 253 stub-only chars
+  (18.6%) — every stub-template row sits in legacy. Sourced bucket (2291
+  chars): median 570, 8.7% <200, 0 stubs. Verdict: legacy is usable data with
+  a known stub re-extraction backlog, not garbage. Do not delete before a
+  sourced replacement exists (wave-2 plan §8).
+- **Wave-2 plan item 6 — duplicate relationship edges.** 6 groups found
+  (same media/source/target/type, differing validity windows, all overlapping
+  or contiguous). Merged keeper = earliest row with union window and dominant
+  `isSensitive`; backup `/tmp/opencode/dup-edge-backup.json`. Verified:
+  rows 9696→9690, duplicate groups 0, self-loops 0.
+- **Wave-2 plan item 7 — provider labels + lock timing.** Hardcoded `[Gemini]`
+  log lines in `scripts/enrich-all.ts` and `scripts/enrich-fandom.ts` renamed
+  to `[Ekstraksi]` (per-attempt logs already print the real provider label from
+  DB config). The LORE advisory lock in `enrich-all.ts` is now acquired BEFORE
+  `buildSeriesConfigs` wiki-subdomain resolution, so a running batch no longer
+  looks idle during that stage. Concurrent-run test: second process exits 2
+  with `[LOCK]` while the first is still resolving.
+- **Opsi A pilot — Wikipedia hit-rate (no-wiki MANGA, zero lore).** Sample 32
+  stratified from the 1012-media universe (8 per roster band), read-only API
+  probes with 429 backoff. Results: article found 28/32 (87.5%), Characters
+  section 17/32 (53.1%; band 10–19: 7/8 = 87.5%, band 1–4: 3/8). Section text
+  median ≈3.5k chars but bold per-character names ≈0 — the dominant layout is
+  flowing prose paragraphs, which the existing Wikipedia adapter
+  (`extractWikipediaCharacterSection`, headings/definition-lists only) rejects
+  via its `names >= 3` gate. Decision: extend the existing adapter instead of
+  building a new one.
+- **Adapter extension (shipped).** `extractWikipediaCharactersSectionText`
+  returns the whole prose Characters section; the page finder accepts
+  structured names ≥3 OR a prose section ≥200 chars; `fetchAltCharacterText`
+  falls back to the prose section only when every target-name token appears in
+  it (wrong-person guard), then the same targeted extractor mines it.
+  Provenance stays `wikipedia`; chapter fields are never filled from
+  prose-only text beyond what the extractor contract allows (existing rule).
+  Covered by tests in `tests/bangumi-roster.test.ts`.
+- **Still open by design.** No bulk synthesis of the no-wiki universe and no
+  20+ roster band work before per-media hit-rate is proven in a real batch;
+  band 1–4 (169 media/418 chars) and 5–9 (154/1044) have low Wikipedia
+  section rates, so expected yield there stays synthesis-bound. Wave 1 close-out
+  (73 dedicated-wiki media ≈ 2 batches ≈ 5–6 h) remains the next batch —
+  run after this commit lands, one batch at a time, with post-batch audit gate.
+
+Verification for this wave-2 session: `tsc --noEmit` clean, tests 47/47,
+audit idle (`dirtySnapshot=false`), diff vs post-batch4 snapshot exit 0
+(`withLore=268`, `withDesc=3652` unchanged), web HTTP 200.

@@ -14,6 +14,8 @@ export interface GraphNodeStatus {
 export interface GraphNodeDescription {
   text: string;
   isSensitive: boolean;
+  /** Provenance source(s) of this character's description ("fandom", "wikipedia", ...); null when unrecorded. */
+  source?: string | null;
 }
 
 export interface GraphNodeFaction {

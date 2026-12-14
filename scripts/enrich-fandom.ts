@@ -275,17 +275,17 @@ async function enrichMedia(
     // Parse with Gemini structured output
     let parsed: GeminiParsedCharacter | null = null;
     try {
-      console.log(`[Gemini] Parsing with structured output...`);
+      console.log(`[Ekstraksi] Parsing with structured output via rantai provider...`);
       parsed = await parseCharacterWikitext(
         cleanedWikitext,
         charName,
         media.chapterNumberingSource,
         media.totalChapters
       );
-      console.log(`[Gemini] Parsed: introCh=${parsed.introducedAtChapter}, desc=${parsed.descriptions?.length || 0}, status=${parsed.statuses?.length || 0}, rels=${parsed.relationships?.length || 0}, facs=${parsed.factions?.length || 0}`);
+      console.log(`[Ekstraksi] Parsed: introCh=${parsed.introducedAtChapter}, desc=${parsed.descriptions?.length || 0}, status=${parsed.statuses?.length || 0}, rels=${parsed.relationships?.length || 0}, facs=${parsed.factions?.length || 0}`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[ERROR] Gemini parsing failed for ${charName}: ${msg}`);
+      console.error(`[ERROR] Ekstraksi parsing failed for ${charName}: ${msg}`);
       failed++;
       continue;
     }
