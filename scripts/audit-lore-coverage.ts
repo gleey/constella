@@ -16,7 +16,10 @@
  * via JS Date (UTC), never DB now(); keep it that way in raw SQL too
  * (`now() at time zone 'UTC'`).
  *
- * Usage: npx tsx -r dotenv/config scripts/audit-lore-coverage.ts [--since=<ISO>] [--wait-lock]
+ * Usage: npx tsx -r dotenv/config scripts/audit-lore-coverage.ts [--since=<ISO>] [--wait-lock] [--detail]
+ * --detail (master plan 1.1): include the actual misattributed rows (media,
+ * owner, matched name, text head), the stub-only character list, and
+ * per-media template description counts, so suspects need no manual repro.
  *
  * Hardening A3/A4: misattributions split into misattributedNew (createdAt >=
  * --since, default 24h by JS Date) vs misattributedLegacy, with same-person
@@ -75,6 +78,7 @@ function wikiCacheByTitle(): Map<string, string> {
 }
 
 async function main() {
+  const detail = process.argv.includes("--detail");
   const cacheByTitle = wikiCacheByTitle();
   const generatedAt = new Date().toISOString();
   const since = parseSince();
@@ -232,6 +236,16 @@ async function main() {
       }
       let misattributedNew = 0;
       let misattributedLegacy = 0;
+      const mediaTitleById = new Map(media.map((m) => [m.id, m.title]));
+      const misattributedRows: Array<{
+        bucket: "new" | "legacy";
+        mediaId: string;
+        mediaTitle: string;
+        owner: string;
+        matchedName: string;
+        textHead: string;
+        createdAt: string;
+      }> = [];
       const descByChar = new Map<string, string[]>();
       for (const d of allDescs) {
         const arr = descByChar.get(d.characterId) ?? [];
@@ -248,9 +262,22 @@ async function main() {
             k.tokens.length <= headTokens.length &&
             k.tokens.every((t, i) => headTokens[i] === t),
         );
-        if (!hits.some((h) => !samePerson(owner, h.s))) continue;
-        if (d.createdAt >= since) misattributedNew++;
+        const hit = hits.find((h) => !samePerson(owner, h.s));
+        if (!hit) continue;
+        const bucket = d.createdAt >= since ? "new" : "legacy";
+        if (bucket === "new") misattributedNew++;
         else misattributedLegacy++;
+        if (detail) {
+          misattributedRows.push({
+            bucket,
+            mediaId: owner.mediaId,
+            mediaTitle: mediaTitleById.get(owner.mediaId) ?? "?",
+            owner: owner.name,
+            matchedName: hit.s,
+            textHead: d.text.slice(0, 80),
+            createdAt: d.createdAt.toISOString(),
+          });
+        }
       }
       const misattributedDescriptions = misattributedNew + misattributedLegacy;
       const countGroups = (keyFn: (c: (typeof allChars)[number]) => string, skipAllowlisted = false) => {
@@ -272,6 +299,40 @@ async function main() {
       const namesDoubleSpace = allChars.filter((c) => / {2,}/.test(c.name)).length;
       const isTemplate = (t: string) => /is a character featured in/i.test(t);
       const stubOnlyChars = [...descByChar.values()].filter((texts) => texts.every(isTemplate)).length;
+      // Master plan 1.5: real coverage counts only non-template text. A
+      // character holding template + real text counts as described; a
+      // template-only character does not.
+      const realCharIds = new Set(
+        [...descByChar.entries()].filter(([, texts]) => texts.some((t) => !isTemplate(t))).map(([id]) => id),
+      );
+      const charactersWithRealDesc = realCharIds.size;
+      const mediaIdsWithRealLore = new Set(
+        [...realCharIds].map((id) => charById.get(id)?.mediaId).filter((id): id is string => Boolean(id)),
+      );
+      const stubOnlyList = detail
+        ? [...descByChar.entries()]
+            .filter(([, texts]) => texts.every(isTemplate))
+            .flatMap(([id, texts]) => {
+              const c = charById.get(id);
+              return c
+                ? [{ characterId: id, name: c.name, mediaId: c.mediaId, mediaTitle: mediaTitleById.get(c.mediaId) ?? "?", descriptions: texts.length }]
+                : [];
+            })
+            .sort((a, b) => a.mediaTitle.localeCompare(b.mediaTitle) || a.name.localeCompare(b.name))
+        : undefined;
+      const templateByMedia = detail
+        ? (() => {
+            const counts = new Map<string, number>();
+            for (const d of allDescs) {
+              if (!isTemplate(d.text)) continue;
+              const mid = charById.get(d.characterId)?.mediaId;
+              if (mid) counts.set(mid, (counts.get(mid) ?? 0) + 1);
+            }
+            return [...counts.entries()]
+              .map(([mediaId, n]) => ({ mediaId, mediaTitle: mediaTitleById.get(mediaId) ?? "?", templateDesc: n }))
+              .sort((a, b) => b.templateDesc - a.templateDesc || a.mediaTitle.localeCompare(b.mediaTitle));
+          })()
+        : undefined;
 
       const byType = (t: string) => media.filter((m) => m.type === t);
       const byKind = (k: "dedicated" | "hub" | "none") => media.filter((m) => wikiKind(m) === k);
@@ -289,6 +350,7 @@ async function main() {
           manhwa: byType("MANHWA").length,
           manga: byType("MANGA").length,
           withLore: mediaIdsWithLore.size,
+          withRealLore: mediaIdsWithRealLore.size,
           charsNoLore: media.filter((m) => mediaIdsWithChars.has(m.id) && !mediaIdsWithLore.has(m.id)).length,
           zeroChars: media.filter((m) => !mediaIdsWithChars.has(m.id)).length,
           withWiki: media.filter((m) => wikiKind(m) !== "none").length,
@@ -299,6 +361,7 @@ async function main() {
         characters: {
           total: totalChars,
           withDesc: charIdsWithDesc.size,
+          charactersWithRealDesc,
           withoutDesc: charsNoDesc,
           debutKnown: charsDebutKnown,
           ch1Estimate,
@@ -329,6 +392,15 @@ async function main() {
           namesDoubleSpace,
           stubOnlyChars,
         },
+        ...(detail
+          ? {
+              detail: {
+                misattributed: misattributedRows.sort((a, b) => a.mediaTitle.localeCompare(b.mediaTitle) || a.owner.localeCompare(b.owner)),
+                stubOnlyChars: stubOnlyList,
+                templateDescByMedia: templateByMedia,
+              },
+            }
+          : {}),
       };
     },
     { timeout: 120_000 },

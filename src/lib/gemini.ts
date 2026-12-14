@@ -352,24 +352,27 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
     ...(Array.isArray(raw.statuses) ? raw.statuses : []),
     ...phaseStatuses,
   ];
-  const statuses = rawStatuses.map((item: unknown) => {
-    const s = asRecord(item);
-    let status = String(s.status || "Alive").trim();
-    if (!["Alive", "Deceased", "Imprisoned", "MIA", "Unknown"].includes(status)) {
-      status = "Alive";
-    }
-    const validFrom = parseChapterInt(s.validFrom, introducedAtChapter);
-    let validUntil = parseChapterIntOrNull(s.validUntil);
-    if (validUntil !== null && validUntil <= validFrom) {
-      validUntil = null;
-    }
-    return {
-      status,
-      validFrom,
-      validUntil,
-      isSensitive: typeof s.isSensitive === "boolean" ? s.isSensitive : status !== "Alive",
-    };
-  });
+  // Master plan D10/1.2: degenerate intervals (validUntil <= validFrom) are
+  // DISCARDED for statuses/relations/factions, never stretched to open-ended.
+  // Descriptions keep the validFrom + 20 repair above: their text is one
+  // paid call and must not be thrown away over a bound typo.
+  const statuses = rawStatuses
+    .map((item: unknown) => {
+      const s = asRecord(item);
+      let status = String(s.status || "Alive").trim();
+      if (!["Alive", "Deceased", "Imprisoned", "MIA", "Unknown"].includes(status)) {
+        status = "Alive";
+      }
+      const validFrom = parseChapterInt(s.validFrom, introducedAtChapter);
+      const validUntil = parseChapterIntOrNull(s.validUntil);
+      return {
+        status,
+        validFrom,
+        validUntil,
+        isSensitive: typeof s.isSensitive === "boolean" ? s.isSensitive : status !== "Alive",
+      };
+    })
+    .filter((s) => s.validUntil === null || s.validUntil > s.validFrom);
 
   if (statuses.length === 0) {
     statuses.push({
@@ -401,10 +404,7 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
         relationType = "Ally";
       }
       const validFrom = parseChapterInt(r.validFrom, introducedAtChapter);
-      let validUntil = parseChapterIntOrNull(r.validUntil);
-      if (validUntil !== null && validUntil <= validFrom) {
-        validUntil = null;
-      }
+      const validUntil = parseChapterIntOrNull(r.validUntil);
       return {
         targetName,
         relationType,
@@ -413,7 +413,7 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
         isSensitive: typeof r.isSensitive === "boolean" ? r.isSensitive : false,
       };
     })
-    .filter((r) => r.targetName.length > 0);
+    .filter((r) => r.targetName.length > 0 && (r.validUntil === null || r.validUntil > r.validFrom));
 
   const rawFactions = [
     ...(Array.isArray(raw.factions) ? raw.factions : []),
@@ -424,10 +424,7 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
       const f = asRecord(item);
       const factionName = String(f.factionName || f.name || f.faction || "").trim();
       const validFrom = parseChapterInt(f.validFrom, introducedAtChapter);
-      let validUntil = parseChapterIntOrNull(f.validUntil);
-      if (validUntil !== null && validUntil <= validFrom) {
-        validUntil = null;
-      }
+      const validUntil = parseChapterIntOrNull(f.validUntil);
       return {
         factionName,
         validFrom,
@@ -435,7 +432,7 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
         isSensitive: typeof f.isSensitive === "boolean" ? f.isSensitive : false,
       };
     })
-    .filter((f) => f.factionName.length > 0);
+    .filter((f) => f.factionName.length > 0 && (f.validUntil === null || f.validUntil > f.validFrom));
 
   return {
     introducedAtChapter,
@@ -498,7 +495,8 @@ async function parseWithGoogleGenAI(
         const msg = errMsg(err);
         console.warn(`[${label}] Model ${model} attempt ${attempt} gagal: ${msg}`);
         lastErr = err;
-        const timedOut = msg.includes("timeout") || msg.includes("ETIMEDOUT");
+        noteTimeoutIf(msg);
+        const timedOut = isTimeoutMessage(msg);
         const quotaHit =
           msg.includes("Quota exceeded") ||
           msg.includes("RESOURCE_EXHAUSTED") ||
@@ -582,6 +580,12 @@ export async function parseWithOpenAICompatible(
         );
       } catch (err) {
         lastErr = err;
+        // Master plan 1.6/T2: every attempt must leave a log line with the
+        // same [label] shape as the synthesis path — network errors were
+        // previously swallowed silently here and broke attempt counts.
+        const msg = errMsg(err);
+        noteTimeoutIf(msg);
+        console.warn(`[${label}] Model ${model} attempt ${attempt} gagal: ${msg}`);
         break; // network error → next model
       }
       if (response.status === 429) {
@@ -632,6 +636,27 @@ export async function parseWithOpenAICompatible(
  */
 let llmRequestAttempts = 0;
 let llmAttemptLimit = Number.POSITIVE_INFINITY;
+let llmTimeouts = 0;
+
+/** Master plan 1.6/T10: timeouts must be countable in the batch summary.
+ *  Recognize every spelling any provider produces: "timed out after …ms"
+ *  (postJsonIPv4), bare "timed out" (Sandbase/Kilo), "timeout" (Gemini
+ *  races), ETIMEDOUT (raw sockets), TimeoutError (AbortSignal.timeout). */
+export function isTimeoutMessage(msg: string): boolean {
+  return /timed?\s*out|ETIMEDOUT|TimeoutError/i.test(msg);
+}
+
+export function noteTimeoutIf(msg: string): void {
+  if (isTimeoutMessage(msg)) llmTimeouts++;
+}
+
+export function getLlmTimeouts(): number {
+  return llmTimeouts;
+}
+
+export function resetLlmTimeouts(): void {
+  llmTimeouts = 0;
+}
 
 export function getLlmRequestAttempts(): number {
   return llmRequestAttempts;
@@ -717,6 +742,9 @@ export async function parsePromptWithProviders(
 
   let lastError: unknown;
   for (const provider of providers) {
+    // Master plan 1.6/T2: same "[LLM] Mencoba provider …" line as the
+    // wikitext path, so synthesis attempts are countable in batch logs.
+    console.log(`[LLM] Mencoba provider ${provider.label} (${provider.models.join(" -> ")})...`);
     for (const rawModel of provider.models) {
       const model = rawModel.replace(/^(gemini\/|models\/)/, "");
       try {
@@ -768,11 +796,17 @@ export async function parsePromptWithProviders(
           text = typeof rawContent === "string" ? stripFences(rawContent) : "";
         }
         if (!text) throw new Error(`${provider.label} returned empty content on ${model}`);
-        return normalizeGeminiOutput(JSON.parse(text), totalChapters);
+        const normalized = normalizeGeminiOutput(JSON.parse(text), totalChapters);
+        console.log(`[${provider.label}] Berhasil: ${normalized.descriptions.length} desc phases, ${normalized.relationships.length} relations`);
+        return normalized;
       } catch (err: unknown) {
         // Attempt-budget exhaustion is not a model failure: stop immediately.
         if (err instanceof Error && err.message.startsWith("LLM attempt budget exhausted")) throw err;
-        console.warn(`[Synth:${provider.label}] Model ${model} gagal: ${errMsg(err)}. Lanjut ke model/provider berikutnya...`);
+        const msg = errMsg(err);
+        noteTimeoutIf(msg);
+        // Master plan 1.6/T2: unified [label] prefix (was [Synth:label]),
+        // identical shape to the wikitext extraction path.
+        console.warn(`[${provider.label}] Model ${model} gagal: ${msg}. Lanjut ke model/provider berikutnya...`);
         lastError = err;
       }
     }

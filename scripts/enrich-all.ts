@@ -15,13 +15,36 @@ import { fetchMediaDetail } from "../src/lib/anilist";
 import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage, formatWikiHost } from "../src/lib/fandom";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
-import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit } from "../src/lib/gemini";
+import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit, getLlmTimeouts, resetLlmTimeouts } from "../src/lib/gemini";
 import { resolveCharacterMatch, EXACT_TIER_RULES, canonicalNameKey } from "../src/lib/name-resolution";
 import { normalizeName } from "../src/lib/name-dedupe";
 import { acquireSyncLock, SYNC_LOCKS } from "../src/lib/sync-lock";
 import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
 import { validateTemporalBounds } from "../src/lib/temporal";
 import { FACTION_COLORS, hashString, buildSeriesConfigs, type SeriesMapping } from "./series-config";
+
+/** Master plan 1.5/T12: legacy template stubs ("X is a character featured
+ *  in <Series>.") are NOT lore. Characters/media whose descriptions are all
+ *  templates re-enter the candidate set; the rows themselves are kept. */
+export const TEMPLATE_DESC_MARKER = "is a character featured in";
+export const isTemplateDescription = (t: string) => /is a character featured in/i.test(t);
+/** Prisma filter fragment matching REAL (non-template) descriptions. */
+const realDescWhere = {
+  NOT: { text: { contains: TEMPLATE_DESC_MARKER, mode: "insensitive" as const } },
+};
+
+/** Coverage counts on the master plan 1.5 basis (real descriptions only),
+ *  for the one-line [BATCH-SUMMARY] before/after delta. */
+async function realCoverageCounts(): Promise<{ chars: number; media: number }> {
+  const chars = await prisma.character.count({
+    where: { descriptions: { some: { ...realDescWhere } } },
+  });
+  const mediaGroups = await prisma.character.groupBy({
+    by: ["mediaId"],
+    where: { descriptions: { some: { ...realDescWhere } } },
+  });
+  return { chars, media: mediaGroups.length };
+}
 
 
 
@@ -126,7 +149,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   const budgetAttemptsStart = budget.attempts ?? 0;
   if (budget.exhausted) {
     console.log(`[BUDGET] Anggaran LLM habis — lewati ${config.title}. Lanjutkan dengan --resume.`);
-    return;
+    return { ok: 0, failed: 0, skipped: 0, charsGained: 0 };
   }
   console.log(`\n======================================================`);
   console.log(`[ENRICH] Memulai seri: ${config.title} (AniList: ${config.anilistId})`);
@@ -138,15 +161,18 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
 
   if (!media) {
     console.warn(`[WARN] Media ${config.title} belum ada di database. Lewati.`);
-    return;
+    return { ok: 0, failed: 0, skipped: 0, charsGained: 0 };
   }
 
-  // Followup C1 guard: breadth pass never touches already-lored media.
+  // Followup C1 guard (+ master plan 1.5): breadth pass never touches media
+  // with REAL lore; template-only media counts as missing and is re-entered.
   if (options.onlyMissingLore) {
-    const descCount = await prisma.characterDescription.count({ where: { character: { mediaId: media.id } } });
+    const descCount = await prisma.characterDescription.count({
+      where: { character: { mediaId: media.id }, ...realDescWhere },
+    });
     if (descCount > 0) {
-      console.log(`[ONLY-MISSING-LORE] ${config.title} sudah punya ${descCount} deskripsi — lewati.`);
-      return;
+      console.log(`[ONLY-MISSING-LORE] ${config.title} sudah punya ${descCount} deskripsi nyata — lewati.`);
+      return { ok: 0, failed: 0, skipped: 0, charsGained: 0 };
     }
   }
 
@@ -269,7 +295,11 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     const candidates = await prisma.character.findMany({
       where: {
         mediaId: media.id,
-        ...(options.resume || options.onlyMissingLore ? { descriptions: { none: {} } } : {}),
+        // Master plan 1.5: "none" = no REAL description — template-only
+        // characters (all texts match the template stub) are candidates again.
+        ...(options.resume || options.onlyMissingLore
+          ? { descriptions: { none: { ...realDescWhere } } }
+          : {}),
       },
       orderBy: [{ introducedAtChapter: "asc" }, { name: "asc" }],
       take: autoLimit,
@@ -281,6 +311,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   let okChars = 0;
   let failedChars = 0;
   let skippedChars = 0;
+  let charsGained = 0;
   const overBudget = () => {
     if (budget.exhausted) return true;
     // Global counter across the whole run (options.budget, created in main).
@@ -328,9 +359,12 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     }
 
     if (options.resume) {
-      const existing = await prisma.characterDescription.count({ where: { characterId: dbChar.id } });
+      // Master plan 1.5: only REAL descriptions count as done.
+      const existing = await prisma.characterDescription.count({
+        where: { characterId: dbChar.id, ...realDescWhere },
+      });
       if (existing > 0) {
-        console.log(`[RESUME-SKIP] ${dbChar.name} sudah punya ${existing} deskripsi.`);
+        console.log(`[RESUME-SKIP] ${dbChar.name} sudah punya ${existing} deskripsi nyata.`);
         skippedChars++;
         continue;
       }
@@ -509,6 +543,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           // ignore temporal validation formatting quirk
         }
       }
+      if (saved > 0) charsGained++;
       console.log(`[DB] ${saved} fase deskripsi disimpan untuk ${dbChar.name}.`);
     }
 
@@ -520,7 +555,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       // Plan 2.2: an "Unknown" status with zero descriptions behind it is
       // evidence-free guesswork (observed pasted onto wrong-row characters).
       const hasDesc =
-        (await prisma.characterDescription.count({ where: { characterId: dbChar.id } })) > 0;
+        (await prisma.characterDescription.count({ where: { characterId: dbChar.id, ...realDescWhere } })) > 0;
       for (const st of parsed.statuses) {
         try {
           if (!hasDesc && (st.status || "").toLowerCase() === "unknown") continue;
@@ -640,19 +675,20 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   }
 
   console.log(
-    `[DONE] ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${budget.calls - budgetStart} llmAttempts=${(budget.attempts ?? 0) - budgetAttemptsStart}`,
+    `[DONE] ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} charsGained=${charsGained} llmCalls=${budget.calls - budgetStart} llmAttempts=${(budget.attempts ?? 0) - budgetAttemptsStart}`,
   );
   try {
     await prisma.syncLog.create({
       data: {
         mode: "enrich",
         level: failedChars > 0 ? "warn" : "success",
-        message: `enrich ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} llmCalls=${budget.calls - budgetStart} llmAttempts=${(budget.attempts ?? 0) - budgetAttemptsStart}`,
+        message: `enrich ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} charsGained=${charsGained} llmCalls=${budget.calls - budgetStart} llmAttempts=${(budget.attempts ?? 0) - budgetAttemptsStart}`,
       },
     });
   } catch {
     // Audit row only; the run itself already logged to console.
   }
+  return { ok: okChars, failed: failedChars, skipped: skippedChars, charsGained };
 }
 
 async function main() {
@@ -678,6 +714,7 @@ async function main() {
   const budget = { calls: 0, attempts: 0, exhausted: false };
   // Attempts cap (plan 2.1): hard limit inside gemini.ts request paths.
   resetLlmRequestAttempts();
+  resetLlmTimeouts();
   setLlmAttemptLimit(maxLlmAttempts ?? null);
 
   // Wave2 item7 (plan 5.3 moved earlier): hold the LORE advisory lock from
@@ -705,7 +742,10 @@ async function main() {
       if (!m) continue;
       const [charCount, descCount] = await Promise.all([
         prisma.character.count({ where: { mediaId: m.id } }),
-        prisma.characterDescription.count({ where: { character: { mediaId: m.id } } }),
+        // Master plan 1.5: template-only media is a candidate again.
+        prisma.characterDescription.count({
+          where: { character: { mediaId: m.id }, ...realDescWhere },
+        }),
       ]);
       if (charCount > 0 && descCount === 0) targetIds.push(String(c.anilistId));
     }
@@ -723,11 +763,20 @@ async function main() {
       .map(({ c }) => c);
   }
 
+  // Master plan 1.6: one parseable summary line per batch. Coverage deltas
+  // are measured on the DB (real descriptions), never inferred from ok=.
+  const coverageBefore = await realCoverageCounts();
+  let totalOk = 0;
+  let totalFailed = 0;
+  let totalSkipped = 0;
   try {
     for (const config of configs) {
       if (targetId && config.anilistId !== targetId) continue;
       if (budget.exhausted) break;
-      await enrichMedia(config, { resume, onlyMissingLore, maxLlmCalls, maxLlmAttempts, budget, rewrite });
+      const stats = await enrichMedia(config, { resume, onlyMissingLore, maxLlmCalls, maxLlmAttempts, budget, rewrite });
+      totalOk += stats.ok;
+      totalFailed += stats.failed;
+      totalSkipped += stats.skipped;
     }
   } finally {
     await lock.release();
@@ -736,6 +785,10 @@ async function main() {
   const ratio = budget.calls > 0 ? (attemptsTotal / budget.calls).toFixed(2) : "0.00";
   console.log(
     `[BUDGET] Total LLM calls run ini: ${budget.calls}${maxLlmCalls !== undefined ? `/${maxLlmCalls}` : ""} attempts=${attemptsTotal}${maxLlmAttempts !== undefined ? `/${maxLlmAttempts}` : ""} attempts/call=${ratio}`,
+  );
+  const coverageAfter = await realCoverageCounts();
+  console.log(
+    `[BATCH-SUMMARY] attempts=${attemptsTotal} ok=${totalOk} failed=${totalFailed} skip=${totalSkipped} timeouts=${getLlmTimeouts()} chars_gained=${coverageAfter.chars - coverageBefore.chars} media_gained=${coverageAfter.media - coverageBefore.media}`,
   );
 
   console.log("\n======================================================");

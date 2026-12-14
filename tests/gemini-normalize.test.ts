@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { normalizeGeminiOutput, parseWithOpenAICompatible } from "../src/lib/gemini";
+import { normalizeGeminiOutput, parseWithOpenAICompatible, isTimeoutMessage } from "../src/lib/gemini";
 import { DEFAULT_EXTRACTION_SETTINGS } from "../src/lib/ai-config";
 
 async function main() {
@@ -168,6 +168,65 @@ async function main() {
 
   const junk = normalizeGeminiOutput({ phases: "nope", relationships: [null, "x", 3] }, 100);
   assert.equal(junk.relationships.length, 0);
+
+  // Master plan D10/1.2: degenerate intervals (validUntil <= validFrom) are
+  // discarded for statuses/relations/factions — never stretched open-ended —
+  // while descriptions keep the validFrom + 20 repair (text = one paid call).
+  const degenerate = normalizeGeminiOutput(
+    {
+      introducedAtChapter: 10,
+      descriptions: [
+        { text: "Kept.", validFrom: 10, validUntil: 10 },
+        { text: "Also kept.", validFrom: 10, validUntil: 5 },
+      ],
+      statuses: [
+        { status: "Alive", validFrom: 10, validUntil: 10 },
+        { status: "Deceased", validFrom: 10, validUntil: 40 },
+      ],
+      relationships: [
+        { targetName: "Dropped", relationType: "Enemy", validFrom: 10, validUntil: 9 },
+        { targetName: "Kept", relationType: "Friend", validFrom: 10, validUntil: 11 },
+        { targetName: "Open", relationType: "Ally", validFrom: 10, validUntil: null },
+      ],
+      factions: [{ factionName: "Bad", validFrom: 10, validUntil: 10 }],
+    },
+    100,
+  );
+  assert.deepEqual(
+    degenerate.descriptions.map((d) => d.validUntil),
+    [30, 30],
+    "descriptions keep validFrom + 20 repair",
+  );
+  assert.deepEqual(
+    degenerate.statuses.map((s) => s.status),
+    ["Deceased"],
+    "degenerate status discarded, valid one kept",
+  );
+  assert.deepEqual(
+    degenerate.relationships.map((r) => r.targetName),
+    ["Kept", "Open"],
+    "degenerate relationship discarded, open-ended kept",
+  );
+  assert.equal(degenerate.factions.length, 0, "degenerate faction discarded");
+
+  // All-degenerate statuses fall back to the default Alive row (existing rule).
+  const allDegenerate = normalizeGeminiOutput(
+    { introducedAtChapter: 3, statuses: [{ status: "Deceased", validFrom: 3, validUntil: 3 }] },
+    100,
+  );
+  assert.deepEqual(allDegenerate.statuses.map((s) => s.status), ["Alive"]);
+
+  // Master plan 1.6/T10: every provider timeout spelling is recognized.
+  for (const m of [
+    "POST host timed out after 70000ms",
+    "request timed out",
+    "Gemini timeout (70000ms)",
+    "read ETIMEDOUT",
+    "TimeoutError: aborted",
+  ]) {
+    assert.equal(isTimeoutMessage(m), true, `should recognize: ${m}`);
+  }
+  assert.equal(isTimeoutMessage("Quota exceeded 429"), false);
 
   console.log("gemini-normalize tests passed");
 }
