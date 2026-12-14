@@ -91,6 +91,8 @@ constella/
 │   ├── migrations/                    # PostgreSQL schema migrations (5 migrasi)
 │   ├── schema.prisma                  # Data model temporal (incl. lastAppearanceChapter), relasi seri, SyncLog & SitePage
 │   └── seed.ts                        # Seeding awal dengan kasus uji lengkap
+├── docs/
+│   └── lore-cleanup.md                # Catatan kerja pembersihan lore (lokal, tidak di-commit)
 ├── public/
 │   └── bg.jpg                         # Aset latar visual halaman utama
 ├── scripts/
