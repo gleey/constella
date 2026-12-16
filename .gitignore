@@ -104,6 +104,8 @@ tmp/
 .cache/
 .wiki-subdomain-cache.json
 .enrich-attempted-empty.json
+.enrich-no-info.json
+.enrich-network-aborts.json
 
 # ==============================================================================
 # Working Notes (local scratch docs — not source)

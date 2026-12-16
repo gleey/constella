@@ -26,7 +26,19 @@ import {
   formatWikiHost,
   type WikiRelation,
 } from "./fandom";
-import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter } from "./gemini";
+import {
+  parseCharacterWikitext,
+  parsePromptWithProviders,
+  type GeminiParsedCharacter,
+  getLlmRequestAttempts,
+  resetLlmRequestAttempts,
+  setLlmAttemptLimit,
+  getNetworkFailures,
+  resetNetworkFailures,
+  isNetworkAbortError,
+  getLlmTimeouts,
+  resetLlmTimeouts,
+} from "./gemini";
 import { getExtractionSettings } from "./ai-config";
 import { isMetaPageName, isPlaceholderName, resolveCharacterName, resolveNames } from "./name-resolution";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "./alt-sources";
@@ -58,6 +70,11 @@ export interface BackgroundSyncState {
   lastError: string | null;
   lastCatalogSync: string | null;
   lastLoreSync: string | null;
+  /** P4.3: transport health of the current/last lore run. */
+  networkFailures: number;
+  networkAborts: number;
+  llmAttempts: number;
+  llmTimeouts: number;
 }
 
 const INITIAL_STATE: BackgroundSyncState = {
@@ -75,6 +92,10 @@ const INITIAL_STATE: BackgroundSyncState = {
   lastError: null,
   lastCatalogSync: null,
   lastLoreSync: null,
+  networkFailures: 0,
+  networkAborts: 0,
+  llmAttempts: 0,
+  llmTimeouts: 0,
 };
 
 interface SyncControl {
@@ -194,6 +215,78 @@ export function getLoreSyncConcurrency(): number {
   return Math.min(5, Math.max(1, raw));
 }
 
+
+// P4: shared targeting rules for manual/build lore sync. Real lore excludes
+// template stubs, matching the CLI's --only-missing-lore basis.
+const TEMPLATE_DESC_TEXT = "is a character featured in";
+const REAL_DESC_WHERE = { NOT: { text: { contains: TEMPLATE_DESC_TEXT, mode: "insensitive" as const } } };
+
+export function getLoreCharLimit(raw = process.env.LORE_SYNC_CHAR_LIMIT): number {
+  const n = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(n) || n <= 0) return 40;
+  return Math.min(200, Math.max(1, n));
+}
+
+export function getLoreAttemptLimit(raw = process.env.LORE_SYNC_MAX_ATTEMPTS): number {
+  const n = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(n) || n <= 0) return 600;
+  return Math.max(1, n);
+}
+
+async function realLoreMediaIds(): Promise<Set<string>> {
+  const rows = await prisma.character.findMany({
+    where: { descriptions: { some: REAL_DESC_WHERE } },
+    select: { mediaId: true },
+    distinct: ["mediaId"],
+  });
+  return new Set(rows.map((r) => r.mediaId));
+}
+
+async function selectPendingLoreMedia(
+  targetAnilistId?: number,
+  batch?: number,
+): Promise<{ mediaList: Array<{ id: string; anilistId: number; title: string; totalChapters: number; chapterNumberingSource: string; type: string }>; pendingCount: number }> {
+  if (targetAnilistId) {
+    const m = await prisma.media.findFirst({ where: { anilistId: targetAnilistId } });
+    if (!m) throw new Error(`Media AniList ID ${targetAnilistId} tidak ditemukan di database`);
+    return { mediaList: [m], pendingCount: 1 };
+  }
+  const draftedIds = new Set(
+    (await prisma.draftIngestion.findMany({ select: { mediaId: true } })).map((d) => d.mediaId),
+  );
+  const [withChars, realIds] = await Promise.all([
+    prisma.media.findMany({ where: { characters: { some: {} } }, orderBy: { title: "asc" } }),
+    realLoreMediaIds(),
+  ]);
+  const pending = withChars.filter((m) => !draftedIds.has(m.id) && !realIds.has(m.id));
+  return {
+    mediaList: batch && batch > 0 ? pending.slice(0, batch) : pending,
+    pendingCount: pending.length,
+  };
+}
+
+/** P4.4: read-only estimate for the admin UI before a token-consuming run. */
+export async function previewLoreSync(
+  targetAnilistId?: number,
+  opts?: { batch?: number; charLimit?: number },
+): Promise<{ media: number; characters: number; estimatedCalls: number; charLimit: number; batch?: number }> {
+  const { mediaList } = await selectPendingLoreMedia(targetAnilistId, opts?.batch);
+  const charLimit = opts?.charLimit ?? getLoreCharLimit();
+  if (mediaList.length === 0) {
+    return { media: 0, characters: 0, estimatedCalls: 0, charLimit, batch: opts?.batch };
+  }
+  const groups = await prisma.character.groupBy({
+    by: ["mediaId"],
+    where: {
+      mediaId: { in: mediaList.map((m) => m.id) },
+      descriptions: { none: REAL_DESC_WHERE },
+    },
+    _count: { _all: true },
+  });
+  const characters = groups.reduce((n, g) => n + g._count._all, 0);
+  const estimatedCalls = groups.reduce((n, g) => n + Math.min(g._count._all, charLimit), 0);
+  return { media: mediaList.length, characters, estimatedCalls, charLimit, batch: opts?.batch };
+}
 
 export function getBackgroundSyncStatus(): BackgroundSyncState {
   return { ...globalState, logs: [...globalState.logs] };
@@ -787,7 +880,7 @@ Other major characters in this series include: ${allKnownCharacters.slice(0, 15)
 
 CRITICAL RULES:
 - Every description must be ABOUT "${characterName}" ONLY. NEVER copy or paraphrase another character's description.
-- If you do not know who "${characterName}" is in "${seriesTitle}", return an empty JSON object {} instead of inventing another character's lore.
+- NEVER narrate the source of your knowledge or summarize a volume/chapter/arc instead of the character. If you do not know who "${characterName}" is in "${seriesTitle}", return an empty JSON object {} instead of inventing another character's lore.
 
 EXTRACTION GUIDELINES (be generous, not minimal):
 - Extract everything you genuinely know about this character. Under-extraction is worse than having slightly imperfect bounds; more relationships and description phases are always preferred when they are real.
@@ -815,6 +908,7 @@ REQUIREMENTS:
       "You are an expert anime/manga lore archivist. Output valid JSON matching the schema.",
       prompt,
       totalChapters,
+      characterName,
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -827,7 +921,7 @@ REQUIREMENTS:
  * Parses Fandom wikitext via Gemini/Groq for descriptions, relationships, statuses, factions.
  * CONSUMES AI TOKENS — only triggered manually via API.
  */
-async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) {
+async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0, charLimit?: number) {
   const lock = targetAnilistId
     ? { acquired: true, release: async () => {} }
     : await acquireSyncLock(SYNC_LOCKS.LORE);
@@ -837,29 +931,22 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
   }
 
   await pruneSyncLogs();
+  resetLlmRequestAttempts();
+  resetLlmTimeouts();
+  resetNetworkFailures();
+  setLlmAttemptLimit(getLoreAttemptLimit());
+  globalState.networkFailures = 0;
+  globalState.networkAborts = 0;
+  globalState.llmAttempts = 0;
+  globalState.llmTimeouts = 0;
 
   try {
-  let mediaList: Array<{ id: string; anilistId: number; title: string; totalChapters: number; chapterNumberingSource: string; type: string }>;
-
-  if (targetAnilistId) {
-    const m = await prisma.media.findFirst({ where: { anilistId: targetAnilistId } });
-    if (!m) throw new Error(`Media AniList ID ${targetAnilistId} tidak ditemukan di database`);
-    mediaList = [m];
-  } else if (batch && batch > 0) {
-    // Automatic cycles take a small, token-bounded slice: series that have no
-    // lore draft of any status yet. Skipping pending drafts too is what makes
-    // the slice rotate — otherwise every weekly cycle re-picks the same first
-    // titles and burns tokens on characters already waiting for review.
-    const drafted = await prisma.draftIngestion.findMany({ select: { mediaId: true } });
-    const draftedIds = new Set(drafted.map((d) => d.mediaId));
-    const pending = await prisma.media.findMany({
-      where: { characters: { some: {} } },
-      orderBy: { title: "asc" },
-    });
-    mediaList = pending.filter((m) => !draftedIds.has(m.id)).slice(0, batch);
-    addLog(`[Lore Sync] Batch otomatis: ${mediaList.length} seri dipilih dari ${pending.length - draftedIds.size} seri tanpa draft.`);
-  } else {
-    mediaList = await prisma.media.findMany();
+  // P4.1: never sweep the entire catalog. Only series/characters with no REAL
+  // descriptions yet (templates excluded), same basis as CLI --only-missing-lore.
+  const selected = await selectPendingLoreMedia(targetAnilistId, batch);
+  const mediaList = selected.mediaList;
+  if (batch && batch > 0 && !targetAnilistId) {
+    addLog(`[Lore Sync] Batch otomatis: ${mediaList.length} seri dipilih dari ${selected.pendingCount} seri tanpa lore nyata/draft.`);
   }
 
   globalState.totalSeries = mediaList.length;
@@ -905,22 +992,31 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
         });
       }
 
-      const dbCharacters = await prisma.character.findMany({ where: { mediaId: media.id } });
+      const dbCharacters = await prisma.character.findMany({
+        where: { mediaId: media.id },
+        orderBy: [{ introducedAtChapter: "asc" }, { name: "asc" }],
+      });
       const allNamesList = dbCharacters.map((c) => c.name);
       const factionRows = await prisma.faction.findMany({
         where: { mediaId: media.id },
         select: { id: true, name: true },
       });
 
-      // Full re-extract on every run: lore from a previously mis-resolved wiki
-      // (e.g. "Bastard!!" manga lore sitting on the Bastard manhwa) must be
-      // replaced, not preserved. Old rows are deleted before new ones are
-      // written, so a "synced before" state never causes a skip.
-      const maxCharsToSync = targetAnilistId ? 15 : 6;
-      const pendingChars = dbCharacters.slice(0, maxCharsToSync);
+      // P4.2: extract characters WITHOUT real descriptions first (not the same
+      // slice(0, 6) forever); limit is env-configurable, default 40.
+      const maxCharsToSync = charLimit ?? getLoreCharLimit();
+      const alreadyDescribed = await prisma.character.findMany({
+        where: {
+          mediaId: media.id,
+          descriptions: { some: REAL_DESC_WHERE },
+        },
+        select: { id: true },
+      });
+      const describedIds = new Set(alreadyDescribed.map((c) => c.id));
+      const pendingChars = dbCharacters.filter((c) => !describedIds.has(c.id)).slice(0, maxCharsToSync);
 
       if (pendingChars.length === 0) {
-        addLog(`[SKIP] ${media.title} tidak punya karakter — jalankan catalog sync dulu.`);
+        addLog(`[SKIP] ${media.title} tidak punya karakter tanpa deskripsi nyata.`);
         globalState.completedSeries++;
         globalState.progress = Math.round((globalState.completedSeries / globalState.totalSeries) * 100);
         continue;
@@ -1114,6 +1210,13 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
             } catch (e: unknown) {
               addLog(`Sintesis lore dilewati untuk ${dbChar.name}: ${e instanceof Error ? e.message : String(e)}`);
             }
+          }
+
+          // P1.10: a parse that only admitted missing character information is
+          // not lore; skip it instead of publishing a fake status/description.
+          if (parsed?.noInfo) {
+            addLog(`${dbChar.name}: tidak ada info karakter pada sumber — dilewati tanpa tulisan.`);
+            return;
           }
 
           // Provenance source for everything this character parse produces (plan 1.3).
@@ -1335,6 +1438,7 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
           addLog(`Lore karakter ${dbChar.name} berhasil diekstrak.`);
           await new Promise((r) => setTimeout(r, 2000)); // rate limit buffer
         } catch (err: unknown) {
+          if (isNetworkAbortError(err)) throw err;
           addLog(`Error lore sync ${dbChar.name}: ${err instanceof Error ? err.message : String(err)}`);
         }
       });
@@ -1342,10 +1446,19 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0) 
       globalState.completedSeries++;
       globalState.progress = Math.round((globalState.completedSeries / globalState.totalSeries) * 100);
     } catch (err: unknown) {
+      if (isNetworkAbortError(err)) {
+        globalState.networkAborts++;
+        globalState.networkFailures = getNetworkFailures();
+        addLog(`[ABORT-NETWORK] ${getNetworkFailures()} kegagalan jaringan — run web dihentikan, sisa anggaran dipertahankan.`);
+        break;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       addLog(`Error lore sync ${media.title}: ${msg}`);
       globalState.lastError = msg;
     }
+    globalState.networkFailures = getNetworkFailures();
+    globalState.llmAttempts = getLlmRequestAttempts();
+    globalState.llmTimeouts = getLlmTimeouts();
   }
 
   addLog("[Lore Sync] Ekstraksi lore selesai!");
@@ -1368,6 +1481,9 @@ function finishSync(runId: number) {
   globalState.finishedAt = finishedAt;
   globalState.currentSeries = "";
   globalState.currentCharacter = "";
+  globalState.networkFailures = getNetworkFailures();
+  globalState.llmAttempts = getLlmRequestAttempts();
+  globalState.llmTimeouts = getLlmTimeouts();
   if (!wasCancelled) globalState.progress = 100;
   if (globalState.syncMode === "catalog") {
     globalState.lastCatalogSync = finishedAt;
@@ -1437,8 +1553,8 @@ export function startCatalogSync(targetAnilistId?: number): { started: boolean; 
  */
 export function startLoreSync(
   targetAnilistId?: number,
-  opts?: { batch?: number },
-): { started: boolean; message: string; batch?: number; reviewMode?: boolean } {
+  opts?: { batch?: number; charLimit?: number },
+): { started: boolean; message: string; batch?: number; charLimit?: number; reviewMode?: boolean } {
   if (globalState.isRunning) {
     return {
       started: false,
@@ -1456,9 +1572,13 @@ export function startLoreSync(
   globalState.finishedAt = null;
   globalState.progress = 0;
   globalState.lastError = null;
+  globalState.networkFailures = 0;
+  globalState.networkAborts = 0;
+  globalState.llmAttempts = 0;
+  globalState.llmTimeouts = 0;
 
   setImmediate(() => {
-    runLoreSync(targetAnilistId, opts?.batch, runId)
+    runLoreSync(targetAnilistId, opts?.batch, runId, opts?.charLimit)
       .then(() => finishSync(runId))
       .catch((err) => {
         console.error("Lore sync fatal error:", err);
@@ -1467,7 +1587,13 @@ export function startLoreSync(
       });
   });
 
-    return { started: true, message: "Lore sync dimulai (AI-powered, memakan token).", batch: opts?.batch, reviewMode: process.env.LORE_SYNC_REVIEW === "true" };
+    return {
+      started: true,
+      message: "Lore sync dimulai (AI-powered, memakan token).",
+      batch: opts?.batch,
+      charLimit: opts?.charLimit ?? getLoreCharLimit(),
+      reviewMode: process.env.LORE_SYNC_REVIEW === "true",
+    };
 }
 
 /** @deprecated Use startCatalogSync instead. Kept for backward compatibility. */

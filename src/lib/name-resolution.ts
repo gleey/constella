@@ -127,7 +127,15 @@ const META_PAGE_NAMES: ReadonlySet<string> = new Set([
  * (Monster13 in Wind Breaker, BG9 in Bleach); "Deckman 5" never matches
  * these patterns (digit separated by a space) so needs no entry.
  */
-const SLOT_NAME_ALLOWLIST: ReadonlySet<string> = new Set(["monster13", "bg9"]);
+const SLOT_NAME_ALLOWLIST: ReadonlySet<string> = new Set([
+  "monster13",
+  "bg9",
+  "deckman 5",
+  "android 18",
+  "orbital 7",
+  "ar-2",
+  "kaijuu 10-gou",
+]);
 
 export function isSlotLikeName(name: string): boolean {
   const n = name.trim().toLowerCase();

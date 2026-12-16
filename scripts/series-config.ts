@@ -88,6 +88,9 @@ const FANDOM_WIKI_OVERRIDES: Record<number, { fandomWiki: string; mainCharacters
   130511: { fandomWiki: "the-player-who-cant-level-up" },  // The Player Who Can't Level Up
   151512: { fandomWiki: "damn-reincarnation" },            // My Blasted Reincarnated Life
   104973: { fandomWiki: "raeliana" },                      // The Reason Why Raeliana Ended Up at the Duke's Mansion
+  61499:  { fandomWiki: "nisekoi" },                       // Nisekoi: False Love
+  65573:  { fandomWiki: "orange" },                        // orange
+  86099:  { fandomWiki: "windbreaker" },                   // Wind Breaker (manhwa)
   179445: { fandomWiki: "solo-leveling-ragnarok" },        // Solo Leveling: Ragnarok
   118408: { fandomWiki: "villains-are-destined-to-die" },  // also: death-is-the-only-ending-for-the-villainess
   113666: {

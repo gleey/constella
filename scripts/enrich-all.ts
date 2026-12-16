@@ -17,7 +17,9 @@ import { fetchMediaDetail } from "../src/lib/anilist";
 import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage, formatWikiHost, isMultiSeriesWiki, isPrefixOnlyCandidate } from "../src/lib/fandom";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
-import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit, getLlmTimeouts, resetLlmTimeouts } from "../src/lib/gemini";
+import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit, getLlmTimeouts, resetLlmTimeouts, getNetworkFailures, getConsecutiveNetworkFailures, resetNetworkFailures, isNetworkAbortError } from "../src/lib/gemini";
+import { getAiProviders } from "../src/lib/ai-config";
+import dns from "node:dns/promises";
 import { resolveCharacterMatch, EXACT_TIER_RULES, canonicalNameKey } from "../src/lib/name-resolution";
 import { normalizeName } from "../src/lib/name-dedupe";
 import { acquireSyncLock, SYNC_LOCKS } from "../src/lib/sync-lock";
@@ -69,6 +71,19 @@ export function markAttemptedEmpty(anilistId: number): void {
   fs.writeFileSync(ATTEMPTED_EMPTY_FILE, JSON.stringify([...set].sort((a, b) => a - b), null, 2));
 }
 
+/** P1.10: no-info is a character-level marker, not a fake description. */
+const NO_INFO_FILE = path.resolve(process.cwd(), ".enrich-no-info.json");
+function noInfoKey(anilistId: number, name: string): string { return `${anilistId}::${name.trim().toLowerCase()}`; }
+function loadNoInfo(): Set<string> {
+  try { return new Set(JSON.parse(fs.readFileSync(NO_INFO_FILE, "utf8")) as string[]); } catch { return new Set(); }
+}
+function markNoInfo(anilistId: number, name: string): void {
+  const set = loadNoInfo();
+  set.add(noInfoKey(anilistId, name));
+  fs.writeFileSync(NO_INFO_FILE, JSON.stringify([...set].sort(), null, 2));
+  console.log(`[NO-INFO] ${name} ditandai; dilewati run berikutnya.`);
+}
+
 
 
 /**
@@ -87,7 +102,7 @@ Other major characters in this series include: ${allKnownCharacters.join(", ")}.
 
 CRITICAL RULES:
 - Every description must be ABOUT "${characterName}" ONLY. NEVER copy or paraphrase another character's description.
-- If you do not know who "${characterName}" is in "${seriesTitle}", return an empty JSON object {} instead of inventing another character's lore.
+- NEVER narrate the source of your knowledge or summarize a volume/chapter/arc instead of the character. If you do not know who "${characterName}" is in "${seriesTitle}", return an empty JSON object {} instead of inventing another character's lore.
 
 EXTRACTION GUIDELINES (be generous, not minimal):
 - Extract everything you genuinely know about this character. Under-extraction is worse than having slightly imperfect bounds; more relationships and description phases are always preferred when they are real.
@@ -115,8 +130,10 @@ REQUIREMENTS:
       "You are an expert anime/manga lore archivist. Output valid JSON matching the schema.",
       prompt,
       totalChapters,
+      characterName,
     );
   } catch (err) {
+    if (isNetworkAbortError(err)) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Semua provider LLM gagal untuk sintesis ${characterName}: ${msg}`);
   }
@@ -325,10 +342,14 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           : {}),
       },
       orderBy: [{ introducedAtChapter: "asc" }, { name: "asc" }],
-      take: autoLimit,
+      take: options.resume || options.onlyMissingLore ? autoLimit * 4 + 100 : autoLimit,
       select: { name: true },
     });
-    priorityNames = candidates.map((c) => c.name);
+    const noInfo = options.resume || options.onlyMissingLore ? loadNoInfo() : new Set<string>();
+    priorityNames = candidates
+      .filter((c) => !noInfo.has(noInfoKey(config.anilistId, c.name)))
+      .slice(0, autoLimit)
+      .map((c) => c.name);
     console.log(`[AUTO] Seri "${media.title}" tanpa override → auto-pilih ${priorityNames.length} karakter untuk pengayaan.`);
   }
   let okChars = 0;
@@ -446,6 +467,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         console.log(`[Fandom] Wikitext untuk ${charName} tidak ditemukan atau terlalu pendek.`);
       }
     } catch (err: unknown) {
+      if (isNetworkAbortError(err)) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[WARN] Gagal mengambil/memproses Fandom wikitext untuk ${charName}: ${msg}`);
     }
@@ -474,6 +496,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           if (parsed) loreSource = alt.source;
         }
       } catch (err) {
+        if (isNetworkAbortError(err)) throw err;
         console.warn(`[WARN] Sumber alternatif gagal untuk ${charName}: ${(err as Error).message}`);
       }
     }
@@ -486,6 +509,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         parsed = await synthesizeLoreViaGemini(charName, media.title, media.totalChapters, allNamesList);
         loreSource = "synthesis";
       } catch (err: unknown) {
+        if (isNetworkAbortError(err)) throw err;
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`[FAIL] Gagal sintesis lore untuk ${charName}: ${msg}`);
         failedChars++;
@@ -497,6 +521,16 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     if (!parsed) {
       console.error(`[FAIL] Tidak ada lore ter-parse untuk ${charName} (${media.title}).`);
       failedChars++;
+      tallyAttempts();
+      continue;
+    }
+
+    // P1.10: an extraction that only admitted "no character-specific info" is
+    // a marker, not lore. Skip every write so no fabricated status/relationship
+    // survives, and remember the character so later batches do not re-pay.
+    if (parsed.noInfo) {
+      markNoInfo(config.anilistId, dbChar.name);
+      skippedChars++;
       tallyAttempts();
       continue;
     }
@@ -747,7 +781,27 @@ async function main() {
   // Attempts cap (plan 2.1): hard limit inside gemini.ts request paths.
   resetLlmRequestAttempts();
   resetLlmTimeouts();
+  resetNetworkFailures();
   setLlmAttemptLimit(maxLlmAttempts ?? null);
+
+  // P0.4: fail before [WIKI] and before any LLM call if the first configured
+  // provider host cannot resolve. Do not silently continue into an outage.
+  try {
+    const provider = (await getAiProviders()).find((p) => p.enabled && p.apiKey && p.models.length > 0);
+    const baseUrl = provider?.baseUrl || "https://api.groq.com/openai/v1";
+    const host = provider?.kind === "gemini" ? "generativelanguage.googleapis.com" : new URL(baseUrl).hostname;
+    await dns.lookup(host);
+    console.log(`[PREFLIGHT] DNS ${host} OK.`);
+  } catch (err) {
+    try {
+      fs.writeFileSync(
+        path.resolve(process.cwd(), ".enrich-network-aborts.json"),
+        JSON.stringify({ at: new Date().toISOString(), failures: getNetworkFailures(), aborts: 1, phase: "preflight" }, null, 2),
+      );
+    } catch {}
+    console.error(`[ABORT-NETWORK] preflight DNS gagal: ${err instanceof Error ? err.message : String(err)} — 0 call dipakai.`);
+    return;
+  }
 
   // Wave2 item7 (plan 5.3 moved earlier): hold the LORE advisory lock from
   // BEFORE the initial resolution stage (buildSeriesConfigs resolves wiki
@@ -817,14 +871,28 @@ async function main() {
   let totalOk = 0;
   let totalFailed = 0;
   let totalSkipped = 0;
+  let networkAborts = 0;
   try {
     for (const config of configs) {
       if (targetId && config.anilistId !== targetId) continue;
       if (budget.exhausted) break;
-      const stats = await enrichMedia(config, { resume, onlyMissingLore, maxLlmCalls, maxLlmAttempts, budget, rewrite });
-      totalOk += stats.ok;
-      totalFailed += stats.failed;
-      totalSkipped += stats.skipped;
+      try {
+        const stats = await enrichMedia(config, { resume, onlyMissingLore, maxLlmCalls, maxLlmAttempts, budget, rewrite });
+        totalOk += stats.ok;
+        totalFailed += stats.failed;
+        totalSkipped += stats.skipped;
+      } catch (err) {
+        if (!isNetworkAbortError(err)) throw err;
+        networkAborts++;
+        try {
+          fs.writeFileSync(
+            path.resolve(process.cwd(), ".enrich-network-aborts.json"),
+            JSON.stringify({ at: new Date().toISOString(), failures: getNetworkFailures(), aborts: networkAborts }, null, 2),
+          );
+        } catch {}
+        console.error(`[ABORT-NETWORK] ${getConsecutiveNetworkFailures()} kegagalan jaringan berturut-turut — run dihentikan, sisa anggaran dipertahankan.`);
+        break;
+      }
     }
   } finally {
     await lock.release();
@@ -836,7 +904,7 @@ async function main() {
   );
   const coverageAfter = await realCoverageCounts();
   console.log(
-    `[BATCH-SUMMARY] attempts=${attemptsTotal} ok=${totalOk} failed=${totalFailed} skip=${totalSkipped} timeouts=${getLlmTimeouts()} chars_gained=${coverageAfter.chars - coverageBefore.chars} media_gained=${coverageAfter.media - coverageBefore.media}`,
+    `[BATCH-SUMMARY] attempts=${attemptsTotal} ok=${totalOk} failed=${totalFailed} skip=${totalSkipped} timeouts=${getLlmTimeouts()} network_failures=${getNetworkFailures()} network_aborts=${networkAborts} chars_gained=${coverageAfter.chars - coverageBefore.chars} media_gained=${coverageAfter.media - coverageBefore.media}`,
   );
 
   console.log("\n======================================================");

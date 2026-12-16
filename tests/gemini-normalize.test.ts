@@ -1,5 +1,18 @@
 import assert from "node:assert/strict";
-import { normalizeGeminiOutput, parseWithOpenAICompatible, isTimeoutMessage } from "../src/lib/gemini";
+import {
+  normalizeGeminiOutput,
+  parseWithOpenAICompatible,
+  isTimeoutMessage,
+  noteNetworkFailure,
+  noteLlmSuccess,
+  getNetworkFailures,
+  getConsecutiveNetworkFailures,
+  resetNetworkFailures,
+  isNetworkAbortError,
+  resetLlmRequestAttempts,
+  getLlmRequestAttempts,
+  setLlmAttemptLimit,
+} from "../src/lib/gemini";
 import { DEFAULT_EXTRACTION_SETTINGS } from "../src/lib/ai-config";
 
 async function main() {
@@ -165,6 +178,36 @@ async function main() {
   // No fabricated stub: empty stays empty (was "Debuted in the series.").
   assert.equal(empty.descriptions.length, 0);
   assert.equal(empty.relationships.length, 0);
+  assert.equal(empty.noInfo, true, "empty extraction is a no-info marker");
+
+  // P1: meta narration, volume synopses, and no-info admissions are dropped.
+  const junkDescs = normalizeGeminiOutput(
+    {
+      introducedAtChapter: 1,
+      descriptions: [
+        { text: "The supplied wikitext describes a swordsman.", validFrom: 1 },
+        { text: "This volume of the manga adaptation collects chapters 1-12.", validFrom: 1 },
+        { text: "The page does not contain character details.", validFrom: 1 },
+      ],
+    },
+    100,
+    "Junk",
+  );
+  assert.equal(junkDescs.descriptions.length, 0);
+  assert.equal(junkDescs.noInfo, true);
+
+  // P1/N11: a trailing light meta sentence is trimmed, real lore survives.
+  const lightMeta = normalizeGeminiOutput(
+    {
+      introducedAtChapter: 1,
+      descriptions: [
+        { text: "He leads the guild from the shadows. Not detailed in this source.", validFrom: 1 },
+      ],
+    },
+    100,
+  );
+  assert.equal(lightMeta.descriptions[0].text, "He leads the guild from the shadows.");
+  assert.equal(lightMeta.noInfo, false);
 
   const junk = normalizeGeminiOutput({ phases: "nope", relationships: [null, "x", 3] }, 100);
   assert.equal(junk.relationships.length, 0);
@@ -227,6 +270,51 @@ async function main() {
     assert.equal(isTimeoutMessage(m), true, `should recognize: ${m}`);
   }
   assert.equal(isTimeoutMessage("Quota exceeded 429"), false);
+
+  // P0.6: 12 consecutive network failures abort with a tagged error without
+  // touching the attempts cap; a single success resets the streak.
+  resetNetworkFailures();
+  resetLlmRequestAttempts();
+  setLlmAttemptLimit(600);
+  for (let i = 0; i < 11; i++) noteNetworkFailure("getaddrinfo EAI_AGAIN api.example");
+  assert.equal(getConsecutiveNetworkFailures(), 11);
+  noteLlmSuccess();
+  assert.equal(getConsecutiveNetworkFailures(), 0);
+  for (let i = 0; i < 11; i++) noteNetworkFailure("getaddrinfo EAI_AGAIN api.example");
+  assert.throws(
+    () => noteNetworkFailure("getaddrinfo EAI_AGAIN api.example"),
+    (err: unknown) => isNetworkAbortError(err),
+  );
+  assert.equal(getNetworkFailures(), 23);
+
+  resetNetworkFailures();
+  resetLlmRequestAttempts();
+  setLlmAttemptLimit(600);
+  const realFetch2 = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new Error("getaddrinfo EAI_AGAIN api.example");
+  }) as typeof fetch;
+  try {
+    const models = Array.from({ length: 12 }, (_, i) => `m${i}`);
+    await assert.rejects(
+      parseWithOpenAICompatible(
+        "https://example.invalid/v1",
+        "test-key",
+        models,
+        "Junk",
+        "prompt",
+        100,
+        "Net",
+        DEFAULT_EXTRACTION_SETTINGS,
+      ),
+      (err: unknown) => isNetworkAbortError(err),
+    );
+  } finally {
+    globalThis.fetch = realFetch2;
+  }
+  assert.equal(getLlmRequestAttempts(), 12, "abort trips at the 12th failure, cap not exhausted");
+  setLlmAttemptLimit(null);
+  resetNetworkFailures();
 
   console.log("gemini-normalize tests passed");
 }

@@ -84,6 +84,8 @@ function postJsonIPv4(
 
 export interface GeminiParsedCharacter {
   introducedAtChapter: number;
+  /** P1.10: every returned description was rejected as meta/no-info. */
+  noInfo?: boolean;
   descriptions: {
     text: string;
     validFrom: number;
@@ -149,7 +151,8 @@ CRITICAL RULES:
    - true: Plot twists, deaths, betrayals, secret family relations, secret identities, major endgame power-ups.
    - false: Publicly known facts from their debut, initial rank, starting guild, general status.
 8. OUTPUT FORMAT: Return ONLY valid JSON matching the provided schema.
-9. GROUNDING: Only extract names, events, and chapter bounds stated or clearly implied in the source text. NEVER invent a relationship, faction, death, or story milestone that is not in the text. If the source is thin, fewer phases are correct — do not pad to reach a phase count.`;
+9. GROUNDING: Only extract names, events, and chapter bounds stated or clearly implied in the source text. NEVER invent a relationship, faction, death, or story milestone that is not in the text. If the source is thin, fewer phases are correct — do not pad to reach a phase count.
+10. NEVER narrate the source itself ("the supplied wikitext…", "this source…") and NEVER summarize a volume, chapter, or arc instead of the character. If the text is only an infobox, empty page, volume synopsis, or has no character-specific information, return an empty "descriptions" array (and no invented status/relationship/faction rows).`;
 
 /**
  * Gemini native responseJsonSchema for GeminiParsedCharacter.
@@ -282,10 +285,25 @@ function parseChapterIntOrNull(val: unknown): number | null {
   return null;
 }
 
+/** P1/N5/N9/N11: source narration, volume synopses, and admissions of missing
+ *  character information are not character lore. Keep regexes narrow enough
+ *  that "introduced in Volume 1" and ordinary biography prose survive. */
+export const META_TEXT_DESC_PATTERN = /supplied wikitext|wikitext is|arc infobox|this infobox|the passage describes|the provided text|based on the wikitext|the provided source|supplied source text is|in this source|not detailed in this source/i;
+export const VOLUME_SYNOPSIS_DESC_PATTERN = /volume of the manga adaptation|collects chapters|novel chapters|manga volume page|pages, published/i;
+export const NO_INFO_DESC_PATTERN = /does not contain|contains no|no verifiable information|does not provide[^.]*details|available source material|only of an infobox|only of a generic|only of an empty/i;
+export const JUNK_DESC_PATTERN = new RegExp(
+  [META_TEXT_DESC_PATTERN, VOLUME_SYNOPSIS_DESC_PATTERN, NO_INFO_DESC_PATTERN].map((r) => r.source).join("|"),
+  "i",
+);
+export const LIGHT_META_SENTENCE_PATTERN = /(^|[.!?])\s*[^.!?]*\b(?:in this source|in this text|this passage)\b[^.!?]*[.!?]\s*$/i;
+export function cleanDescriptionText(text: string): string {
+  return text.replace(LIGHT_META_SENTENCE_PATTERN, "$1").trim();
+}
+
 /**
  * Normalizes any schema variations returned by LLM into strict GeminiParsedCharacter format.
  */
-export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number): GeminiParsedCharacter {
+export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number, characterName = ""): GeminiParsedCharacter {
   const raw = asRecord(rawInput);
   const introducedAtChapter = parseChapterInt(raw.introducedAtChapter, 1);
 
@@ -325,7 +343,7 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
   const descriptions = rawDescriptions
     .map((item: unknown) => {
       const d = asRecord(item);
-      const text = String(d.text || d.description || d.content || "").trim();
+      const text = cleanDescriptionText(String(d.text || d.description || d.content || "").trim());
     const validFrom = parseChapterInt(d.validFrom, introducedAtChapter);
     let validUntil = parseChapterIntOrNull(d.validUntil);
     if (validUntil !== null && validUntil <= validFrom) {
@@ -343,7 +361,11 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
     })
     // Items without text are dropped, never fabricated ("Character arc N"
     // and the old "Debuted in the series." stub polluted 87 rows).
-    .filter((d) => d.text.length > 0);
+    .filter((d) => d.text.length > 0 && !JUNK_DESC_PATTERN.test(d.text));
+  const rejectedMeta = rawDescriptions.length - descriptions.length;
+  if (rejectedMeta > 0) {
+    console.warn(`[NORMALIZE] meta-text dibuang: ${characterName || "(unknown)"} (${rejectedMeta} fase)`);
+  }
 
   // No description fabrication: an extraction with no usable text stays
   // description-less (consumers guard length > 0) and --resume retries it.
@@ -436,6 +458,9 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number):
 
   return {
     introducedAtChapter,
+    // P1.10/P1.14: no usable description means no character lore, whether the
+    // model returned a bare {} or only meta/no-info text that was filtered out.
+    noInfo: descriptions.length === 0,
     descriptions,
     statuses,
     relationships,
@@ -488,7 +513,8 @@ async function parseWithGoogleGenAI(
 
         const text = response.text?.trim() ?? "";
         const parsed = JSON.parse(text);
-        const normalized = normalizeGeminiOutput(parsed, totalChapters);
+        const normalized = normalizeGeminiOutput(parsed, totalChapters, characterName);
+        noteLlmSuccess();
         console.log(`[${label}] Berhasil: ${characterName} (${normalized.descriptions.length} desc phases, ${normalized.relationships.length} relations)`);
         return normalized;
       } catch (err: unknown) {
@@ -496,6 +522,7 @@ async function parseWithGoogleGenAI(
         console.warn(`[${label}] Model ${model} attempt ${attempt} gagal: ${msg}`);
         lastErr = err;
         noteTimeoutIf(msg);
+        noteNetworkFailure(msg);
         const timedOut = isTimeoutMessage(msg);
         const quotaHit =
           msg.includes("Quota exceeded") ||
@@ -585,6 +612,7 @@ export async function parseWithOpenAICompatible(
         // previously swallowed silently here and broke attempt counts.
         const msg = errMsg(err);
         noteTimeoutIf(msg);
+        noteNetworkFailure(msg);
         console.warn(`[${label}] Model ${model} attempt ${attempt} gagal: ${msg}`);
         break; // network error → next model
       }
@@ -620,7 +648,8 @@ export async function parseWithOpenAICompatible(
         lastErr = err;
         break;
       }
-      const normalized = normalizeGeminiOutput(parsed, totalChapters);
+      const normalized = normalizeGeminiOutput(parsed, totalChapters, characterName);
+      noteLlmSuccess();
       console.log(`[${label}] Berhasil: ${characterName} (${normalized.descriptions.length} desc phases, ${normalized.relationships.length} relations)`);
       return normalized;
     }
@@ -652,6 +681,32 @@ export function noteTimeoutIf(msg: string): void {
 
 export function getLlmTimeouts(): number {
   return llmTimeouts;
+}
+
+/** P0 (batch10-followup N1): transport failures must trip one shared circuit,
+ *  not burn the whole attempts cap provider by provider. ETIMEDOUT is included
+ *  per plan P0.1; repeated provider timeouts are just as unproductive as DNS
+ *  failures and still reset on the next successful parse. */
+export function isNetworkFailureMessage(msg: string): boolean {
+  return /EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed/i.test(msg);
+}
+let networkFailures = 0;
+let consecutiveNetworkFailures = 0;
+export const NETWORK_ABORT_THRESHOLD = 12;
+export function noteNetworkFailure(msg: string): void {
+  if (!isNetworkFailureMessage(msg)) return;
+  networkFailures++;
+  consecutiveNetworkFailures++;
+  if (consecutiveNetworkFailures >= NETWORK_ABORT_THRESHOLD) {
+    throw new Error(`LLM network unavailable (${consecutiveNetworkFailures} consecutive network failures)`);
+  }
+}
+export function noteLlmSuccess(): void { consecutiveNetworkFailures = 0; }
+export function getNetworkFailures(): number { return networkFailures; }
+export function getConsecutiveNetworkFailures(): number { return consecutiveNetworkFailures; }
+export function resetNetworkFailures(): void { networkFailures = 0; consecutiveNetworkFailures = 0; }
+export function isNetworkAbortError(err: unknown): boolean {
+  return err instanceof Error && err.message.startsWith("LLM network unavailable");
 }
 
 export function resetLlmTimeouts(): void {
@@ -731,6 +786,7 @@ export async function parsePromptWithProviders(
   systemPrompt: string,
   userPrompt: string,
   totalChapters: number,
+  characterName = "",
 ): Promise<GeminiParsedCharacter> {
   const providers = (await getAiProviders()).filter((p) => p.enabled && p.apiKey && p.models.length > 0);
   if (providers.length === 0) {
@@ -796,7 +852,8 @@ export async function parsePromptWithProviders(
           text = typeof rawContent === "string" ? stripFences(rawContent) : "";
         }
         if (!text) throw new Error(`${provider.label} returned empty content on ${model}`);
-        const normalized = normalizeGeminiOutput(JSON.parse(text), totalChapters);
+        const normalized = normalizeGeminiOutput(JSON.parse(text), totalChapters, characterName);
+        noteLlmSuccess();
         console.log(`[${provider.label}] Berhasil: ${normalized.descriptions.length} desc phases, ${normalized.relationships.length} relations`);
         return normalized;
       } catch (err: unknown) {
@@ -804,6 +861,7 @@ export async function parsePromptWithProviders(
         if (err instanceof Error && err.message.startsWith("LLM attempt budget exhausted")) throw err;
         const msg = errMsg(err);
         noteTimeoutIf(msg);
+        noteNetworkFailure(msg);
         // Master plan 1.6/T2: unified [label] prefix (was [Synth:label]),
         // identical shape to the wikitext extraction path.
         console.warn(`[${provider.label}] Model ${model} gagal: ${msg}. Lanjut ke model/provider berikutnya...`);

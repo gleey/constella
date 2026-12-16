@@ -86,7 +86,7 @@ test("slot-like names detected (K3/K5 patterns)", () => {
 });
 
 test("real names are not slot-like (allowlist + ordinary)", () => {
-  for (const n of ["Monster13", "BG9", "Deckman 5", "Kim Dokja", "Lee Yeon-Hee", "Apollo"]) {
+  for (const n of ["Monster13", "BG9", "Deckman 5", "Android 18", "Orbital 7", "AR-2", "Kaijuu 10-gou", "Kim Dokja", "Lee Yeon-Hee", "Apollo"]) {
     assert.equal(isSlotLikeName(n), false, n);
   }
 });

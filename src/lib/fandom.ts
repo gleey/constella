@@ -213,7 +213,7 @@ const HUB_WIKIS = ["webtoon", "vsbattles", "asurascans", "koreanwebtoons"] as co
  * blocklist existed; classification (audit wikiKind, enrich rank, cast
  * ingest) must treat them as hub-at-best.
  */
-export const MULTI_SERIES_WIKIS = ["animax", "isekai", "otome-isekai", "mysingingmonsters"] as const;
+export const MULTI_SERIES_WIKIS = ["animax", "isekai", "otome-isekai", "mysingingmonsters", "yuripedia", "imaginriders", "azumanga", "yotsubaand"] as const;
 
 export function isMultiSeriesWiki(target: string): boolean {
   const { subdomain } = parseWikiTarget(target || "");

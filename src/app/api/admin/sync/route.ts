@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { syncPopularMedia } from "@/lib/auto-sync";
-import { startCatalogSync, startLoreSync, stopBackgroundSync, getBackgroundSyncStatus } from "@/lib/background-sync";
+import {
+  startCatalogSync,
+  startLoreSync,
+  previewLoreSync,
+  stopBackgroundSync,
+  getBackgroundSyncStatus,
+} from "@/lib/background-sync";
 import { cacheStats } from "@/lib/api-cache";
 import { requireAdmin } from "@/lib/admin-auth";
 
@@ -39,8 +45,29 @@ export async function POST(req: NextRequest) {
     }
 
     if (mode === "lore") {
+      let batch: number | undefined;
+      if (body.batch !== undefined && body.batch !== null && body.batch !== "") {
+        const parsed = Number(body.batch);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+          return NextResponse.json({ error: "batch must be a positive integer" }, { status: 400 });
+        }
+        batch = parsed;
+      }
+      let charLimit: number | undefined;
+      if (body.charLimit !== undefined && body.charLimit !== null && body.charLimit !== "") {
+        const parsed = Number(body.charLimit);
+        if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 200) {
+          return NextResponse.json({ error: "charLimit must be an integer 1-200" }, { status: 400 });
+        }
+        charLimit = parsed;
+      }
+      // P4.4: read-only preview before spending tokens.
+      if (body.dryRun === true) {
+        const preview = await previewLoreSync(anilistId, { batch, charLimit });
+        return NextResponse.json({ success: true, mode: "lore", dryRun: true, preview });
+      }
       // Tier 2: AI-powered lore extraction (CONSUMES TOKENS)
-      const result = startLoreSync(anilistId);
+      const result = startLoreSync(anilistId, { batch, charLimit });
       return NextResponse.json({
         success: true,
         mode: "lore",

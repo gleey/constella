@@ -39,6 +39,21 @@ import {
   isSlotLikeName,
 } from "../src/lib/name-resolution";
 import { isMultiSeriesWiki } from "../src/lib/fandom";
+import { META_TEXT_DESC_PATTERN, VOLUME_SYNOPSIS_DESC_PATTERN, NO_INFO_DESC_PATTERN } from "../src/lib/gemini";
+
+const UMBRELLA_ROSTER_NAMES = [
+  "Rose Dupré",
+  "Baek-ri Yeon",
+  "Cheryl Neus",
+  "Cho Nayeon",
+  "Jung Noah",
+  "Lotilucia Frodium",
+  "Rosaria von Valencia",
+  "Shin Junseo",
+  "Tiel Asterian",
+  "Arcellia",
+  "Yoon Suji",
+];
 
 async function advisoryLockCount(): Promise<number> {
   const rows = await prisma.$queryRawUnsafe<Array<{ n: number }>>(
@@ -346,6 +361,13 @@ async function main() {
       let sharedHostUnrelated: Array<{ host: string; titles: string[] }> | undefined;
       let zeroGainRecurring: Array<{ mediaId: string; mediaTitle: string }> | undefined;
       let attemptedEmptyIds: number[] | undefined;
+      let metaTextDesc: number | undefined;
+      let volumeSynopsisDesc: number | undefined;
+      let noInfoDesc: number | undefined;
+      let slotRosterChars: number | undefined;
+      let umbrellaRosterRows: number | undefined;
+      let networkAborts: number | undefined;
+      let synthesisMajorityMedia: number | undefined;
       if (detail) {
         const mediaById = new Map(media.map((m) => [m.id, m]));
         const descProvRows = await tx.characterSourceProvenance.findMany({
@@ -409,7 +431,7 @@ async function main() {
         }
         // Hub wikis (webtoon/vsbattles/…) host many series by design via
         // `#Page` targets — only bare-host sharing counts as unrelated.
-        const HUB_HOSTS = new Set(["webtoon", "vsbattles", "asurascans", "koreanwebtoons"]);
+        const HUB_HOSTS = new Set(["webtoon", "vsbattles", "asurascans", "koreanwebtoons", "yuripedia", "imaginriders", "azumanga", "yotsubaand"]);
         sharedHostUnrelated = [...byHost.entries()]
           .filter(([host, titles]) => titles.length >= 3 && !HUB_HOSTS.has(host))
           .map(([host, titles]) => {
@@ -430,6 +452,23 @@ async function main() {
           attemptedEmptyIds = Array.isArray(raw) ? raw : [];
         } catch {
           attemptedEmptyIds = [];
+        }
+
+        // P3.1 quality/roster/network detectors.
+        metaTextDesc = allDescs.filter((d) => META_TEXT_DESC_PATTERN.test(d.text)).length;
+        volumeSynopsisDesc = allDescs.filter((d) => VOLUME_SYNOPSIS_DESC_PATTERN.test(d.text)).length;
+        noInfoDesc = allDescs.filter((d) => NO_INFO_DESC_PATTERN.test(d.text)).length;
+        slotRosterChars = slotCharsTotal;
+        const umbrellaNames = new Set(UMBRELLA_ROSTER_NAMES);
+        umbrellaRosterRows = allChars.filter((c) => umbrellaNames.has(c.name)).length;
+        synthesisMajorityMedia = majoritySynthesisByMedia.length;
+        try {
+          const raw = JSON.parse(
+            fs.readFileSync(path.resolve(process.cwd(), ".enrich-network-aborts.json"), "utf8"),
+          ) as { aborts?: number };
+          networkAborts = typeof raw.aborts === "number" ? raw.aborts : 0;
+        } catch {
+          networkAborts = 0;
         }
       }
 
@@ -498,10 +537,17 @@ async function main() {
                 stubOnlyChars: stubOnlyList,
                 templateDescByMedia: templateByMedia,
                 majoritySynthesisByMedia,
+                synthesisMajorityMedia,
                 slotRoster,
+                slotRosterChars,
                 sharedHostUnrelated,
                 zeroGainRecurring,
                 attemptedEmptyIds,
+                metaTextDesc,
+                volumeSynopsisDesc,
+                noInfoDesc,
+                umbrellaRosterRows,
+                networkAborts,
               },
             }
           : {}),

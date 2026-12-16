@@ -16,6 +16,7 @@ type Snapshot = {
   characters?: Record<string, number>;
   duplicateNameGroups?: number;
   integrity?: Record<string, number>;
+  detail?: Record<string, unknown>;
 };
 
 function flatten(s: Snapshot): Record<string, number> {
@@ -23,6 +24,10 @@ function flatten(s: Snapshot): Record<string, number> {
   for (const [k, v] of Object.entries(s.media ?? {})) out[`media.${k}`] = v;
   for (const [k, v] of Object.entries(s.characters ?? {})) out[`characters.${k}`] = v;
   for (const [k, v] of Object.entries(s.integrity ?? {})) out[`integrity.${k}`] = v;
+  // P3.2: numeric detail detectors participate in the diff gate too.
+  for (const [k, v] of Object.entries(s.detail ?? {})) {
+    if (typeof v === "number") out[`detail.${k}`] = v;
+  }
   if (typeof s.duplicateNameGroups === "number") out.duplicateNameGroups = s.duplicateNameGroups;
   return out;
 }
