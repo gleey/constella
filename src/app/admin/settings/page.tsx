@@ -26,8 +26,19 @@ interface ExtractionRow {
   requestTimeoutSec: number;
 }
 
+interface MonitorRow {
+  baseUrl: string;
+  model: string;
+  apiKeySet: boolean;
+  apiKeyMasked: string | null;
+}
+
 const DEFAULT_EXTRACTION: ExtractionRow = {
   temperature: 0.2, maxTokens: 8192, promptChars: 12000, geminiTimeoutSec: 60, requestTimeoutSec: 240,
+};
+
+const EMPTY_MONITOR: MonitorRow = {
+  baseUrl: "", model: "", apiKeySet: false, apiKeyMasked: null,
 };
 
 function slugify(label: string): string {
@@ -45,6 +56,13 @@ export default function AiSettingsPage() {
   const [newBaseUrl, setNewBaseUrl] = useState("");
 
   const [extraction, setExtraction] = useState<ExtractionRow>(DEFAULT_EXTRACTION);
+
+  const [monitor, setMonitor] = useState<MonitorRow>(EMPTY_MONITOR);
+  const [monitorKeyInput, setMonitorKeyInput] = useState("");
+  const [monitorClearKey, setMonitorClearKey] = useState(false);
+  const [monitorSaving, setMonitorSaving] = useState(false);
+  const [monitorMsg, setMonitorMsg] = useState<string | null>(null);
+  const [monitorError, setMonitorError] = useState<string | null>(null);
 
   const applyData = (data: { providers?: ProviderRow[]; extraction?: ExtractionRow }) => {
     setProviders((data.providers ?? []).map((p) => ({ ...p, apiKeyInput: "", clearKey: false })));
@@ -76,6 +94,45 @@ export default function AiSettingsPage() {
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/admin/monitor-settings")
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data: MonitorRow) => {
+        if (!cancelled) setMonitor({ ...EMPTY_MONITOR, ...data });
+      })
+      .catch((e) => { if (!cancelled) setMonitorError(e instanceof Error ? e.message : String(e)); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const saveMonitor = async () => {
+    setMonitorSaving(true); setMonitorMsg(null); setMonitorError(null);
+    try {
+      const res = await fetch("/api/admin/monitor-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl: monitor.baseUrl,
+          model: monitor.model,
+          apiKey: monitorClearKey ? null : monitorKeyInput.trim() ? monitorKeyInput.trim() : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
+      const { baseUrl, model, apiKeySet, apiKeyMasked } = data as MonitorRow;
+      setMonitor({ baseUrl: baseUrl ?? "", model: model ?? "", apiKeySet: !!apiKeySet, apiKeyMasked: apiKeyMasked ?? null });
+      setMonitorKeyInput(""); setMonitorClearKey(false);
+      setMonitorMsg("LLM Monitor tersimpan. Berlaku pada batch berikutnya.");
+    } catch (e) {
+      setMonitorError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMonitorSaving(false);
+    }
+  };
 
   const move = (idx: number, dir: -1 | 1) => {
     setProviders((prev) => {
@@ -264,6 +321,59 @@ export default function AiSettingsPage() {
       >
         {saving ? "Menyimpan…" : "Simpan Settings"}
       </button>
+
+      <section className="mt-10 rounded-2xl bg-white/[0.03] ring-1 ring-white/10 p-4 space-y-3">
+        <h2 className="font-semibold text-white">LLM Monitor (Read-only)</h2>
+        <p className="text-xs text-slate-500 leading-relaxed">
+          Provider terpisah dari AI extraction. Dipanggil sekali setelah batch selesai untuk menganalisis log + audit;
+          tidak mengubah kode/DB. Endpoint harus OpenAI-compatible dan base URL diawali https://.
+          Kosongkan Base URL dan Model untuk menonaktifkan. Disimpan di /opt/constella/.env.monitor.
+        </p>
+        {monitorError && <div className="rounded-lg bg-red-500/10 ring-1 ring-red-500/40 text-red-300 px-3 py-2 text-sm">{monitorError}</div>}
+        {monitorMsg && <div className="rounded-lg bg-emerald-500/10 ring-1 ring-emerald-500/40 text-emerald-300 px-3 py-2 text-sm">{monitorMsg}</div>}
+        <div>
+          <label className={labelCls}>Base URL</label>
+          <input
+            className={inputCls}
+            value={monitor.baseUrl}
+            onChange={(e) => setMonitor((v) => ({ ...v, baseUrl: e.target.value }))}
+            placeholder="https://api.deepseek.com/v1"
+          />
+        </div>
+        <div>
+          <label className={labelCls}>Model</label>
+          <input
+            className={inputCls}
+            value={monitor.model}
+            onChange={(e) => setMonitor((v) => ({ ...v, model: e.target.value }))}
+            placeholder="deepseek-chat"
+          />
+        </div>
+        <div>
+          <label className={labelCls}>
+            {monitor.apiKeyMasked ? `API Key — tersimpan ${monitor.apiKeyMasked}` : "API Key — belum terisi"}
+          </label>
+          <input
+            type="password" autoComplete="new-password"
+            className={inputCls}
+            value={monitorKeyInput}
+            onChange={(e) => { setMonitorKeyInput(e.target.value); setMonitorClearKey(false); }}
+            placeholder={monitor.apiKeySet ? "Ketik untuk mengganti; kosong = tetap" : "sk-…"}
+          />
+          {monitor.apiKeySet && (
+            <label className="flex items-center gap-2 text-xs text-slate-400 mt-1.5 cursor-pointer">
+              <input type="checkbox" checked={monitorClearKey} onChange={(e) => setMonitorClearKey(e.target.checked)} />
+              Kosongkan API key tersimpan
+            </label>
+          )}
+        </div>
+        <button
+          type="button" onClick={saveMonitor} disabled={monitorSaving}
+          className="px-5 py-2.5 rounded-full bg-amber-400 text-black font-semibold hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+        >
+          {monitorSaving ? "Menyimpan…" : "Simpan LLM Monitor"}
+        </button>
+      </section>
     </main>
   );
 }

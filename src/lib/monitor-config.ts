@@ -1,0 +1,45 @@
+export interface MonitorConfig {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+const KEY_BASE_URL = "MONITOR_LLM_BASE_URL";
+const KEY_MODEL = "MONITOR_LLM_MODEL";
+const KEY_API_KEY = "MONITOR_LLM_API_KEY";
+
+function unquote(value: string): string {
+  if (value.length >= 2) {
+    const first = value[0];
+    const last = value[value.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return value.slice(1, -1);
+    }
+  }
+  return value;
+}
+
+export function parseMonitorEnv(text: string): MonitorConfig {
+  const values: Record<string, string> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    values[trimmed.slice(0, eq).trim()] = unquote(trimmed.slice(eq + 1).trim());
+  }
+  return {
+    baseUrl: values[KEY_BASE_URL] || "",
+    model: values[KEY_MODEL] || "",
+    apiKey: values[KEY_API_KEY] || "",
+  };
+}
+
+export function formatMonitorEnv(config: MonitorConfig): string {
+  return [
+    `${KEY_BASE_URL}=${config.baseUrl}`,
+    `${KEY_API_KEY}=${config.apiKey}`,
+    `${KEY_MODEL}=${config.model}`,
+    "",
+  ].join("\n");
+}
