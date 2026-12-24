@@ -147,7 +147,7 @@ export default async function AboutPage() {
                 </span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Fallback source for per-media character rosters, alternative names, character portraits, and short bios, plus release status and series identity verification via the{" "}
+                Fallback source for per-media character rosters, alternative names, character portraits, and short bios, plus live chapter counts, release status, and series identity verification via the{" "}
                 <span className="font-mono text-[11px]">anilist/manga</span> mapping —{" "}
                 <a
                   href="https://kitsu.io"
@@ -253,6 +253,28 @@ export default async function AboutPage() {
                   MangaDex ToS
                 </a>
                 .
+              </p>
+            </div>
+
+            {/* Bangumi Credit (opt-in roster/portrait only) */}
+            <div className="p-4 rounded-xl bg-white/[0.03] border border-white/5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white">Bangumi API</span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                  Roster only
+                </span>
+              </div>
+              <p className="text-slate-300 leading-relaxed">
+                Opt-in fallback roster and character portraits from{" "}
+                <a
+                  href="https://bangumi.tv"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-cyan-400 hover:text-cyan-300 underline underline-offset-2 font-medium"
+                >
+                  Bangumi
+                </a>{" "}
+                via the public <span className="font-mono text-[11px]">api.bgm.tv/v0</span> API — names and images only, never story text or chapter fields, and only when a series has no characters from other sources. Its data is user-contributed and declares no formal reuse license.
               </p>
             </div>
           </div>

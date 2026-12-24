@@ -109,108 +109,29 @@ export default function Footer() {
             <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-200">
               Data Attribution
             </h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Series metadata, covers, genres, and release statuses are powered by the{" "}
-              <a
-                href="https://anilist.co"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                AniList GraphQL API
-              </a>
-              .
-            </p>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Character lore and wikis are aggregated from community wikis under the{" "}
-              <a
-                href="https://creativecommons.org/licenses/by-sa/3.0/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                CC-BY-SA 3.0 License
-              </a>
-              .
-            </p>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Fallback character sources:{" "}
-              <a
-                href="https://en.wikipedia.org"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                Wikipedia
-              </a>{" "}
-              (CC-BY-SA 4.0) and the{" "}
-              <a
-                href="https://kitsu.io"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                Kitsu API
-              </a>{" "}
-              (rosters, aliases, portraits, release status; free public API per{" "}
-              <a
-                href="https://kitsu.io/terms"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                Kitsu ToS
-              </a>
-              ) and the{" "}
-              <a
-                href="https://jikan.moe"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                Jikan API
-              </a>
-              .
-            </p>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Live chapter counts for ongoing series come from the{" "}
-              <a
-                href="https://api.mangaupdates.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                MangaUpdates API
-              </a>{" "}
-              (public API per{" "}
-              <a
-                href="https://www.mangaupdates.com/aboutus"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                MangaUpdates ToS
-              </a>
-              ), with the{" "}
-              <a
-                href="https://api.mangadex.org/docs/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                MangaDex API
-              </a>{" "}
-              as outage fallback (free public API per{" "}
-              <a
-                href="https://mangadex.org/compliance"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-300 hover:text-indigo-300 underline underline-offset-2"
-              >
-                MangaDex ToS
-              </a>
-              ).
-            </p>
+            <ul className="flex flex-wrap gap-1.5 text-[11px]">
+              {[
+                { label: "AniList", href: "https://anilist.co" },
+                { label: "Fandom", href: "https://www.fandom.com" },
+                { label: "Wikipedia", href: "https://en.wikipedia.org" },
+                { label: "Kitsu", href: "https://kitsu.io" },
+                { label: "Jikan (MyAnimeList)", href: "https://jikan.moe" },
+                { label: "MangaUpdates", href: "https://www.mangaupdates.com" },
+                { label: "MangaDex", href: "https://mangadex.org" },
+                { label: "Bangumi", href: "https://bangumi.tv" },
+              ].map((source) => (
+                <li key={source.label}>
+                  <a
+                    href={source.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/[0.04] ring-1 ring-white/10 text-slate-300 hover:text-indigo-300 hover:bg-white/[0.08] transition-colors"
+                  >
+                    {source.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
 
