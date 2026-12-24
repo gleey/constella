@@ -11,6 +11,83 @@ import path from "node:path";
 
 const FANDOM_CACHE_TTL = 12 * 60 * 60 * 1000; // 12 hours
 
+const FANDOM_API_HEADERS = {
+  "User-Agent": "SpoilerFreeMap/1.0",
+  Accept: "application/json",
+} as const;
+
+const HUB_ROSTER_DEFAULT_COOLDOWN_MS = 60_000;
+let hubRosterCooldownUntil = 0;
+
+/** Transient Fandom failure (429/5xx/network) that callers should retry later. */
+export class FandomTransientError extends Error {
+  status?: number;
+  retryAfterMs?: number;
+
+  constructor(
+    message: string,
+    opts: { status?: number; retryAfterMs?: number; cause?: unknown } = {},
+  ) {
+    super(message);
+    this.name = "FandomTransientError";
+    this.status = opts.status;
+    this.retryAfterMs = opts.retryAfterMs;
+    if (opts.cause !== undefined) {
+      (this as Error & { cause?: unknown }).cause = opts.cause;
+    }
+  }
+}
+
+function parseRetryAfterMs(header: string | null): number | null {
+  if (!header) return null;
+  const trimmed = header.trim();
+  if (!trimmed) return null;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) return Math.max(0, dateMs - Date.now());
+  return null;
+}
+
+function recordHubRosterRateLimit(res: Response): number {
+  const retryAfterMs = parseRetryAfterMs(res.headers?.get("retry-after") ?? null);
+  const waitMs = retryAfterMs ?? HUB_ROSTER_DEFAULT_COOLDOWN_MS;
+  hubRosterCooldownUntil = Math.max(hubRosterCooldownUntil, Date.now() + waitMs);
+  return waitMs;
+}
+
+/** Test hook: clear the process-local 429 cooldown without waiting 60s. */
+export function resetFandomTransientCooldownForTests(): void {
+  hubRosterCooldownUntil = 0;
+}
+
+function assertHubRosterCooldown(): void {
+  const remaining = hubRosterCooldownUntil - Date.now();
+  if (remaining > 0) {
+    throw new FandomTransientError(
+      `Fandom hub roster cooling down (HTTP 429); retry after ${Math.ceil(remaining / 1000)}s`,
+      { status: 429, retryAfterMs: remaining },
+    );
+  }
+}
+
+function transientHubRosterError(res: Response, context: string): FandomTransientError | null {
+  if (res.status === 429) {
+    const retryAfterMs = recordHubRosterRateLimit(res);
+    return new FandomTransientError(
+      `Fandom hub roster rate limited (HTTP 429) for ${context}; retry after ${Math.ceil(retryAfterMs / 1000)}s`,
+      { status: 429, retryAfterMs },
+    );
+  }
+  if (res.status >= 500) {
+    return new FandomTransientError(
+      `Fandom hub roster upstream error (HTTP ${res.status}) for ${context}`,
+      { status: res.status },
+    );
+  }
+  return null;
+}
+
 /**
  * Parse wiki target that may be either a standalone subdomain ("solo-leveling"),
  * a multi-series hub target ("webtoon#PIGPEN", "vsbattles#God_of_Blackfield"),
@@ -280,7 +357,7 @@ export async function probeHubWikis(
       const timeoutId = setTimeout(() => controller.abort(), 2500);
       const url = `${apiUrl(hub)}?action=opensearch&search=${encodeURIComponent(t)}&limit=5&format=json`;
       const res = await fetch(url, {
-        headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+        headers: FANDOM_API_HEADERS,
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
@@ -342,10 +419,12 @@ export async function probeHubWikis(
  */
 export async function resolveWikiFileUrl(
   wikiSubdomain: string,
-  fileTitle: string
+  fileTitle: string,
+  options?: { throwOnTransient?: boolean },
 ): Promise<string | null> {
   const { subdomain } = parseWikiTarget(wikiSubdomain);
   if (!subdomain || !fileTitle) return null;
+  if (options?.throwOnTransient) assertHubRosterCooldown();
   const normalizedFile = fileTitle.startsWith("File:") ? fileTitle : `File:${fileTitle}`;
   try {
     const params = new URLSearchParams({
@@ -356,19 +435,32 @@ export async function resolveWikiFileUrl(
       format: "json",
     });
     const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
-      headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+      headers: FANDOM_API_HEADERS,
       // No signal here previously: a hung wiki response stalled the caller
       // (and the lore sync's advisory lock) forever.
       signal: AbortSignal.timeout(20000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (options?.throwOnTransient) {
+        const transient = transientHubRosterError(res, `file "${fileTitle}"`);
+        if (transient) throw transient;
+      }
+      return null;
+    }
     const data = await res.json();
     const firstPage = Object.values(data.query?.pages || {})[0] as
       | { imageinfo?: Array<{ url?: string }> }
       | undefined;
     const url = firstPage?.imageinfo?.[0]?.url;
     return typeof url === "string" ? url : null;
-  } catch {
+  } catch (e) {
+    if (options?.throwOnTransient) {
+      if (e instanceof FandomTransientError) throw e;
+      throw new FandomTransientError(
+        `Fandom hub roster network error fetching file "${fileTitle}": ${e instanceof Error ? e.message : String(e)}`,
+        { cause: e },
+      );
+    }
     return null;
   }
 }
@@ -409,7 +501,7 @@ async function verifyWikiHasSeriesContent(
   const normTitle = normalize(seriesTitle);
   if (!normTitle) return false;
 
-  const headers = { "User-Agent": "SpoilerFreeMap/1.0" };
+  const headers = FANDOM_API_HEADERS;
 
   // Subtitle-style titles ("Series: Subtitle", "Series - Subtitle") bury the
   // franchise root under several subtitle words, but a dedicated wiki usually
@@ -705,7 +797,7 @@ async function fandomUnifiedSearch(query: string, limit = 20): Promise<FandomSea
       limit: String(limit),
     });
     const res = await fetch(`${FANDOM_UNIFIED_SEARCH}?${params}`, {
-      headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+      headers: FANDOM_API_HEADERS,
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
@@ -1046,7 +1138,7 @@ export async function discoverWikiViaUnifiedSearch(
       const timeoutId = setTimeout(() => controller.abort(), 4000);
       const res = await fetch(
         `${apiUrl(candidate.subdomain)}?action=query&meta=siteinfo&siprop=general|statistics&format=json`,
-        { headers: { "User-Agent": "SpoilerFreeMap/1.0" }, signal: controller.signal },
+        { headers: FANDOM_API_HEADERS, signal: controller.signal },
       );
       clearTimeout(timeoutId);
       if (!res.ok) continue;
@@ -1425,7 +1517,7 @@ export async function resolveFandomWikiSubdomain(
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3500);
       const res = await fetch(`${apiUrl(cand)}?action=query&meta=siteinfo&siprop=general|statistics&format=json`, {
-        headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+        headers: FANDOM_API_HEADERS,
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
@@ -1572,7 +1664,7 @@ export async function resolveFandomWikiSubdomain(
         const timeoutId = setTimeout(() => controller.abort(), 4000);
         const res = await fetch(
           `${apiUrl(slugGuess)}?action=query&meta=siteinfo&siprop=general|statistics&format=json`,
-          { headers: { "User-Agent": "SpoilerFreeMap/1.0" }, signal: controller.signal },
+          { headers: FANDOM_API_HEADERS, signal: controller.signal },
         );
         clearTimeout(timeoutId);
         if (res.ok) {
@@ -1638,7 +1730,8 @@ function isPlaceholderImageUrl(url: string): boolean {
 export async function fetchCharacterImage(
   wikiSubdomain: string,
   name: string,
-  aliases: string[] = []
+  aliases: string[] = [],
+  options?: { throwOnTransient?: boolean },
 ): Promise<string | null> {
   const cacheKey = `fandom:charimg:${wikiSubdomain}:${name.toLowerCase()}`;
   const cached = cacheGet<string | null>(cacheKey);
@@ -1646,6 +1739,7 @@ export async function fetchCharacterImage(
 
   const { subdomain, pageTitle } = parseWikiTarget(wikiSubdomain);
   if (!subdomain) return null;
+  if (options?.throwOnTransient) assertHubRosterCooldown();
 
   const candidateNames = Array.from(new Set([name, ...aliases].filter(Boolean)));
 
@@ -1664,11 +1758,15 @@ export async function fetchCharacterImage(
     });
 
     const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
-      headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+      headers: FANDOM_API_HEADERS,
       // No signal here previously: a hung wiki response stalled the caller
       // (and the lore sync's advisory lock) forever.
       signal: AbortSignal.timeout(20000),
     });
+    if (!res.ok && options?.throwOnTransient) {
+      const transient = transientHubRosterError(res, `image "${name}"`);
+      if (transient) throw transient;
+    }
     if (res.ok) {
       const json = await res.json();
       const pages = json.query?.pages || {};
@@ -1682,7 +1780,14 @@ export async function fetchCharacterImage(
         }
       }
     }
-  } catch {
+  } catch (e) {
+    if (options?.throwOnTransient) {
+      if (e instanceof FandomTransientError) throw e;
+      throw new FandomTransientError(
+        `Fandom hub roster network error fetching image "${name}": ${e instanceof Error ? e.message : String(e)}`,
+        { cause: e },
+      );
+    }
     // Fall through to search.
   }
 
@@ -1691,13 +1796,16 @@ export async function fetchCharacterImage(
     const searchCandidates = candidateNames.slice(0, 3);
     // Fetch search results for all candidates concurrently.
     const searchResults = await Promise.allSettled(
-      searchCandidates.map((cand) => searchPages(subdomain, cand, 3).then((titles) => ({ cand, titles })))
+      searchCandidates.map((cand) => searchPages(subdomain, cand, 3, options).then((titles) => ({ cand, titles })))
     );
 
     // Collect all qualifying page titles across candidates, in candidate order.
     const pageTitlesToQuery: string[] = [];
     for (const r of searchResults) {
-      if (r.status !== "fulfilled") continue;
+      if (r.status !== "fulfilled") {
+        if (options?.throwOnTransient && r.reason instanceof FandomTransientError) throw r.reason;
+        continue;
+      }
       const { cand, titles } = r.value;
       const normCand = cand.toLowerCase().replace(/[^a-z0-9]/g, "");
       for (const title of titles) {
@@ -1722,9 +1830,13 @@ export async function fetchCharacterImage(
         });
 
         const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
-          headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+          headers: FANDOM_API_HEADERS,
           signal: AbortSignal.timeout(20000),
         });
+        if (!res.ok && options?.throwOnTransient) {
+          const transient = transientHubRosterError(res, `image "${name}"`);
+          if (transient) throw transient;
+        }
         if (res.ok) {
           const json = await res.json();
           const pages = json.query?.pages || {};
@@ -1738,7 +1850,14 @@ export async function fetchCharacterImage(
             }
           }
         }
-      } catch {
+      } catch (e) {
+        if (options?.throwOnTransient) {
+          if (e instanceof FandomTransientError) throw e;
+          throw new FandomTransientError(
+            `Fandom hub roster network error fetching image "${name}": ${e instanceof Error ? e.message : String(e)}`,
+            { cause: e },
+          );
+        }
         // ignore
       }
     }
@@ -1747,9 +1866,9 @@ export async function fetchCharacterImage(
   // 3. Fallback: extract infobox/gallery image filenames from wikitext and resolve via imageinfo.
   if (!pageTitle) {
     for (const cand of candidateNames.slice(0, 2)) {
-      const raw = await fetchWikitext(subdomain, cand);
+      const raw = await fetchWikitext(subdomain, cand, options);
       if (!raw) continue;
-      const wt = await expandInfoboxTemplates(subdomain, raw);
+      const wt = await expandInfoboxTemplates(subdomain, raw, options);
       const galleryFiles = [...wt.matchAll(/<gallery[^>]*>([\s\S]*?)<\/gallery>/gi)]
         .flatMap((m) => m[1].split(/\r?\n/).map((line) => line.split("|")[0].trim()))
         .filter((f) => /\.(png|jpe?g|webp|gif)$/i.test(f));
@@ -1758,7 +1877,7 @@ export async function fetchCharacterImage(
         .filter(Boolean);
       const files = [...fieldFiles, ...galleryFiles].slice(0, 3);
       for (const f of files) {
-        const url = await resolveWikiFileUrl(subdomain, f);
+        const url = await resolveWikiFileUrl(subdomain, f, options);
         if (url && !isPlaceholderImageUrl(url)) {
           cacheSet(cacheKey, url, FANDOM_CACHE_TTL);
           return url;
@@ -1777,7 +1896,9 @@ export async function fetchCharacterImage(
 export async function fetchWikitext(
   wikiSubdomain: string,
   pageTitle: string,
+  options?: { throwOnTransient?: boolean },
 ): Promise<string | null> {
+  if (options?.throwOnTransient) assertHubRosterCooldown();
   const params = new URLSearchParams({
     action: "query",
     titles: pageTitle,
@@ -1792,12 +1913,25 @@ export async function fetchWikitext(
   let res: Response;
   try {
     res = await fetch(`${apiUrl(wikiSubdomain)}?${params}`, {
+      headers: FANDOM_API_HEADERS,
       signal: AbortSignal.timeout(20000),
     });
-  } catch {
+  } catch (e) {
+    if (options?.throwOnTransient) {
+      throw new FandomTransientError(
+        `Fandom hub roster network error fetching wikitext "${pageTitle}": ${e instanceof Error ? e.message : String(e)}`,
+        { cause: e },
+      );
+    }
     return null;
   }
-  if (!res.ok) return null;
+  if (!res.ok) {
+    if (options?.throwOnTransient) {
+      const transient = transientHubRosterError(res, `wikitext "${pageTitle}"`);
+      if (transient) throw transient;
+    }
+    return null;
+  }
 
   let json: {
     query?: {
@@ -1815,7 +1949,13 @@ export async function fetchWikitext(
   };
   try {
     json = await res.json();
-  } catch {
+  } catch (e) {
+    if (options?.throwOnTransient) {
+      throw new FandomTransientError(
+        `Fandom hub roster invalid response fetching wikitext "${pageTitle}": ${e instanceof Error ? e.message : String(e)}`,
+        { cause: e },
+      );
+    }
     return null;
   }
   const page = json.query?.pages?.[0];
@@ -1829,7 +1969,7 @@ export async function fetchWikitext(
   if (redirectMatch?.[1]) {
     const targetTitle = redirectMatch[1].trim();
     if (targetTitle !== pageTitle) {
-      return fetchWikitext(wikiSubdomain, targetTitle);
+      return fetchWikitext(wikiSubdomain, targetTitle, options);
     }
   }
 
@@ -1840,7 +1980,11 @@ export async function fetchWikitext(
  * Expand transcluded per-character infobox templates (e.g. `{{Baam infobox}}`)
  * so debut, image, and relation parsers read the actual fields.
  */
-async function expandInfoboxTemplates(wikiSubdomain: string, wikitext: string): Promise<string> {
+async function expandInfoboxTemplates(
+  wikiSubdomain: string,
+  wikitext: string,
+  options?: { throwOnTransient?: boolean },
+): Promise<string> {
   if (/^\s*\|(?:first_appearance|debut|manhwa|manga|webtoon)\s*=/im.test(wikitext)) {
     return wikitext;
   }
@@ -1854,7 +1998,7 @@ async function expandInfoboxTemplates(wikiSubdomain: string, wikitext: string): 
   if (tplNames.length === 0) return wikitext;
 
   const parts = await Promise.all(
-    tplNames.map((tpl) => fetchWikitext(wikiSubdomain, `Template:${tpl}`)),
+    tplNames.map((tpl) => fetchWikitext(wikiSubdomain, `Template:${tpl}`, options)),
   );
   const expanded = parts.filter((p): p is string => Boolean(p)).join("\n");
   return expanded ? `${expanded}\n${wikitext}` : wikitext;
@@ -1868,7 +2012,9 @@ export async function searchPages(
   wikiSubdomain: string,
   query: string,
   limit = 10,
+  options?: { throwOnTransient?: boolean },
 ): Promise<string[]> {
+  if (options?.throwOnTransient) assertHubRosterCooldown();
   const params = new URLSearchParams({
     action: "opensearch",
     search: query,
@@ -1879,18 +2025,37 @@ export async function searchPages(
   let res: Response;
   try {
     res = await fetch(`${apiUrl(wikiSubdomain)}?${params}`, {
+      headers: FANDOM_API_HEADERS,
       signal: AbortSignal.timeout(20000),
     });
-  } catch {
+  } catch (e) {
+    if (options?.throwOnTransient) {
+      throw new FandomTransientError(
+        `Fandom hub roster network error searching "${query}": ${e instanceof Error ? e.message : String(e)}`,
+        { cause: e },
+      );
+    }
     return [];
   }
-  if (!res.ok) return [];
+  if (!res.ok) {
+    if (options?.throwOnTransient) {
+      const transient = transientHubRosterError(res, `search "${query}"`);
+      if (transient) throw transient;
+    }
+    return [];
+  }
 
   try {
     const json = await res.json();
     // OpenSearch format: [query, [titles], [descriptions], [urls]]
     return (json[1] as string[]) ?? [];
-  } catch {
+  } catch (e) {
+    if (options?.throwOnTransient) {
+      throw new FandomTransientError(
+        `Fandom hub roster invalid response searching "${query}": ${e instanceof Error ? e.message : String(e)}`,
+        { cause: e },
+      );
+    }
     return [];
   }
 }
@@ -2236,28 +2401,37 @@ async function fetchHubWikiCharacters(
     results.push({ name: clean, imageUrl });
   }
 
+  assertHubRosterCooldown();
   const cleanTitle = pageTitle.replace(/_/g, " ");
   // Hub pages often carry a parenthetical disambiguator
   // ("Becoming the Monarch (Novel)"); categories usually use the bare base.
   const baseTitle = cleanTitle.replace(/\s*\([^)]*\)\s*$/, "").trim();
-  const categoryCandidates = [
-    ...new Set([
-      `Category:${pageTitle}`,
-      `Category:${cleanTitle}`,
-      `Category:${pageTitle}_Characters`,
-      `Category:${cleanTitle} Characters`,
-      ...(baseTitle && baseTitle !== cleanTitle
-        ? [
-            `Category:${baseTitle}`,
-            `Category:${baseTitle} Characters`,
-            `Category:${baseTitle.replace(/ /g, "_")}_Characters`,
-          ]
-        : []),
-    ]),
+  const rawCategoryCandidates = [
+    `Category:${pageTitle}`,
+    `Category:${cleanTitle}`,
+    `Category:${pageTitle}_Characters`,
+    `Category:${cleanTitle} Characters`,
+    ...(baseTitle && baseTitle !== cleanTitle
+      ? [
+          `Category:${baseTitle}`,
+          `Category:${baseTitle} Characters`,
+          `Category:${baseTitle.replace(/ /g, "_")}_Characters`,
+        ]
+      : []),
   ];
+  // MediaWiki treats underscores and spaces as equivalent, so keep one spelling
+  // per normalized category title.
+  const seenCategories = new Set<string>();
+  const categoryCandidates = rawCategoryCandidates.filter((cat) => {
+    const key = cat.trim().replace(/_/g, " ").replace(/\s+/g, " ").toLowerCase();
+    if (seenCategories.has(key)) return false;
+    seenCategories.add(key);
+    return true;
+  });
 
   for (const cat of categoryCandidates) {
     const beforeCount = results.length;
+    assertHubRosterCooldown();
     try {
       const params = new URLSearchParams({
         action: "query",
@@ -2271,10 +2445,14 @@ async function fetchHubWikiCharacters(
         format: "json",
       });
       const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
-        headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+        headers: FANDOM_API_HEADERS,
         signal: AbortSignal.timeout(20000),
       });
-      if (res.ok) {
+      if (!res.ok) {
+        const transient = transientHubRosterError(res, `${subdomain}#${pageTitle} kandidat ${cat}`);
+        if (transient) throw transient;
+        console.warn(`[HubWiki] ${subdomain}#${pageTitle} kandidat ${cat}: HTTP ${res.status}`);
+      } else {
         const data = await res.json();
         const pages = data.query?.pages || {};
         for (const pageId of Object.keys(pages)) {
@@ -2291,17 +2469,20 @@ async function fetchHubWikiCharacters(
           const img = p.thumbnail?.source || p.original?.source || "";
           add(title, img);
         }
-      } else {
-        console.warn(`[HubWiki] ${subdomain}#${pageTitle} kandidat ${cat}: HTTP ${res.status}`);
       }
     } catch (e) {
-      console.warn(`[HubWiki] ${subdomain}#${pageTitle} kandidat ${cat}: gagal (${e instanceof Error ? e.message : String(e)})`);
+      if (e instanceof FandomTransientError) throw e;
+      throw new FandomTransientError(
+        `Fandom hub roster network error for ${subdomain}#${pageTitle} kandidat ${cat}: ${e instanceof Error ? e.message : String(e)}`,
+        { cause: e },
+      );
     }
     console.log(`[HubWiki] ${subdomain}#${pageTitle} kandidat ${cat}: +${results.length - beforeCount} (total ${results.length})`);
   }
 
   try {
-    const wt = await fetchWikitext(subdomain, pageTitle);
+    assertHubRosterCooldown();
+    const wt = await fetchWikitext(subdomain, pageTitle, { throwOnTransient: true });
     if (wt) {
       const extracted = extractCharactersFromWikitext(wt);
       for (const c of extracted) {
@@ -2311,7 +2492,9 @@ async function fetchHubWikiCharacters(
     } else {
       console.log(`[HubWiki] ${subdomain}#${pageTitle} wikitext halaman seri: kosong/tidak ditemukan`);
     }
-  } catch {}
+  } catch (e) {
+    if (e instanceof FandomTransientError) throw e;
+  }
 
   // Resolve images for extracted characters in parallel (bounded batches).
   // Each resolveWikiFileUrl / fetchCharacterImage is a network round trip;
@@ -2319,17 +2502,20 @@ async function fetchHubWikiCharacters(
   const IMG_CONCURRENCY = 6;
   for (let i = 0; i < results.length; i += IMG_CONCURRENCY) {
     const batch = results.slice(i, i + IMG_CONCURRENCY);
-    await Promise.allSettled(
+    const settled = await Promise.allSettled(
       batch.map(async (c) => {
         if (c.imageUrl && c.imageUrl.startsWith("File:")) {
-          const direct = await resolveWikiFileUrl(subdomain, c.imageUrl);
+          const direct = await resolveWikiFileUrl(subdomain, c.imageUrl, { throwOnTransient: true });
           if (direct) c.imageUrl = direct;
         } else if (!c.imageUrl) {
-          const img = await fetchCharacterImage(`${subdomain}#${pageTitle}`, c.name);
+          const img = await fetchCharacterImage(`${subdomain}#${pageTitle}`, c.name, [], { throwOnTransient: true });
           if (img) c.imageUrl = img;
         }
       })
     );
+    for (const r of settled) {
+      if (r.status === "rejected" && r.reason instanceof FandomTransientError) throw r.reason;
+    }
   }
 
   return results.slice(0, maxResults);
@@ -2383,6 +2569,7 @@ export async function fetchFandomCategoryCharactersPaginated(
     const results: FandomCharacterSummary[] = [];
     const seen = new Set<string>();
     let gcmcontinue: string | undefined;
+    assertHubRosterCooldown();
 
     try {
       do {
@@ -2400,9 +2587,16 @@ export async function fetchFandomCategoryCharactersPaginated(
         if (gcmcontinue) params.set("gcmcontinue", gcmcontinue);
 
         const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
+          headers: FANDOM_API_HEADERS,
           signal: AbortSignal.timeout(20000),
         });
-        if (!res.ok) break;
+        if (!res.ok) {
+          const transient = transientHubRosterError(res, `${subdomain} ${categoryTitle}`);
+          if (transient) throw transient;
+          // Non-transient 4xx (404/403): try the next category.
+          console.warn(`[Fandom] ${subdomain} ${categoryTitle}: HTTP ${res.status}`);
+          break;
+        }
 
         const data = await res.json();
         const pages = data.query?.pages || {};
@@ -2431,8 +2625,14 @@ export async function fetchFandomCategoryCharactersPaginated(
         cacheSet(cacheKey, trimmed, FANDOM_CACHE_TTL);
         return trimmed;
       }
-    } catch {
-      // Try next fallback category
+    } catch (e) {
+      // Transient failures propagate so callers keep the existing roster
+      // instead of treating a partial category page as the full cast.
+      if (e instanceof FandomTransientError) throw e;
+      throw new FandomTransientError(
+        `Fandom network error fetching ${subdomain} ${categoryTitle}: ${e instanceof Error ? e.message : String(e)}`,
+        { cause: e },
+      );
     }
   }
 
@@ -2855,7 +3055,7 @@ async function fetchRenderedInfobox(
   });
   try {
     const res = await fetch(`${apiUrl(subdomain)}?${params}`, {
-      headers: { "User-Agent": "SpoilerFreeMap/1.0" },
+      headers: FANDOM_API_HEADERS,
       // No signal here previously: a hung wiki response stalled the caller
       // (and the lore sync's advisory lock) forever.
       signal: AbortSignal.timeout(20000),

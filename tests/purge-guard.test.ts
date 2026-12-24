@@ -12,6 +12,9 @@ assert.equal(shouldPurgeStaleCast(0, 12), false);
 assert.equal(shouldPurgeStaleCast(0, 0), false);
 // Normal re-sync: new cast backs some rows, stale leftovers purge.
 assert.equal(shouldPurgeStaleCast(25, 3), true);
+// Fandom 429/5xx with a healthy AniList cast: partial roster must not purge.
+assert.equal(shouldPurgeStaleCast(25, 466, true), false);
+assert.equal(shouldPurgeStaleCast(0, 466, true), false);
 // Nothing stale: no-op either way.
 assert.equal(shouldPurgeStaleCast(25, 0), false);
 

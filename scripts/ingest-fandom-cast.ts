@@ -50,6 +50,9 @@ async function main() {
     } else if (config.fandomWiki) {
       // Primary source: the series' own Fandom wiki category.
       console.log(`\n=== [CAST] ${config.title} (${config.fandomWiki}.fandom.com) ===`);
+      // Transient failures (429/5xx/network) must abort, not silently fall
+      // through to the alternate sources — otherwise a rate-limited Fandom
+      // category looks like an empty cast and the roster degrades.
       const cast = await fetchFandomCategoryCharactersPaginated(config.fandomWiki, limit);
       if (cast && cast.length > 0) {
         console.log(`[CAST] ${cast.length} kandidat dari kategori wiki.`);

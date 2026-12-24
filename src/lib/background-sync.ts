@@ -24,6 +24,7 @@ import {
   parseLastAppearanceFromWikitext,
   fetchCharacterTimeline,
   formatWikiHost,
+  FandomTransientError,
   type WikiRelation,
 } from "./fandom";
 import {
@@ -133,8 +134,12 @@ function isRunActive(runId: number): boolean {
  * source returned an empty cast for this run. One transient AniList/Fandom
  * failure must not cascade-delete a series' roster + lore.
  */
-export function shouldPurgeStaleCast(toSyncCount: number, staleCount: number): boolean {
-  return toSyncCount > 0 && staleCount > 0;
+export function shouldPurgeStaleCast(
+  toSyncCount: number,
+  staleCount: number,
+  rosterSourceFailed = false,
+): boolean {
+  return !rosterSourceFailed && toSyncCount > 0 && staleCount > 0;
 }
 
 /**
@@ -468,6 +473,7 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
       }
 
       // Merge in additional cast members from Fandom Wiki if available
+      let fandomRosterComplete = !wikiSubdomain;
       if (wikiSubdomain) {
         try {
           const fandomChars = await fetchFandomCategoryCharactersPaginated(wikiSubdomain, 500);
@@ -498,7 +504,12 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
             }
           }
         } catch (e: unknown) {
-          addLog(`Gagal mengambil karakter Fandom: ${e instanceof Error ? e.message : String(e)}`);
+          if (e instanceof FandomTransientError) {
+            fandomRosterComplete = false;
+            addLog(`[FANDOM-DEGRADED] ${anilistDetail.title}: ${e.message}. Roster lama tidak akan dipurge.`);
+          } else {
+            addLog(`Gagal mengambil karakter Fandom: ${e instanceof Error ? e.message : String(e)}`);
+          }
         }
       }
 
@@ -787,8 +798,12 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
       // memberships, or relations — those are kept for manual review.
       // Guard (A1): an empty cast from every source is treated as a source
       // failure, not as "series has no characters" — keep the old roster.
+      // A Fandom transient failure (429/5xx/network) leaves the merged roster
+      // incomplete. AniList alone would look like the full cast and trigger a
+      // mass purge of Fandom-sourced characters, so keep every old row.
+      const fandomRosterFailed = Boolean(wikiSubdomain && !fandomRosterComplete);
       const staleIds = Array.from(staleIdsBefore);
-      if (shouldPurgeStaleCast(charactersToSync.length, staleIds.length)) {
+      if (shouldPurgeStaleCast(charactersToSync.length, staleIds.length, fandomRosterFailed)) {
         const staleChars = await prisma.character.findMany({
           where: { id: { in: staleIds } },
           select: {
@@ -822,7 +837,9 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
           addLog(`Membersihkan ${purge.length} karakter usang dari ${anilistDetail.title}: ${purge.map((c) => c.name).slice(0, 8).join(", ")}${purge.length > 8 ? ", …" : ""}`);
         }
       } else if (staleIds.length > 0) {
-        addLog(`[PURGE-SKIP] ${anilistDetail.title}: cast kosong dari semua sumber, ${staleIds.length} karakter dipertahankan untuk review`);
+        addLog(fandomRosterFailed
+          ? `[PURGE-SKIP] ${anilistDetail.title}: roster Fandom gagal/di-cooldown, ${staleIds.length} karakter dipertahankan`
+          : `[PURGE-SKIP] ${anilistDetail.title}: cast kosong dari semua sumber, ${staleIds.length} karakter dipertahankan untuk review`);
       }
 
       // Align existing relationships so no edge appears before both endpoints debuted.

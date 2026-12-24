@@ -6,7 +6,7 @@
 
 import { prisma } from "./prisma";
 import { fetchPopularMedia, fetchMediaDetail, mediaTitleForms, type CharacterDetail } from "./anilist";
-import { resolveFandomWikiSubdomain, fetchCharacterImage, fetchFandomCategoryCharacters } from "./fandom";
+import { resolveFandomWikiSubdomain, fetchCharacterImage, fetchFandomCategoryCharacters, FandomTransientError } from "./fandom";
 import { resolveCharacterName } from "./name-resolution";
 import { fetchAltCharacterRoster } from "./alt-sources";
 import { normalizeName, shouldMergeCharacters, canonicalizeName } from "./name-dedupe";
@@ -157,6 +157,10 @@ export async function syncPopularMedia(limit = 12): Promise<{ count: number; med
         } catch (e: unknown) {
           const msg = e instanceof Error ? e.message : String(e);
           console.warn(`[AutoSync] Could not fetch fandom characters for ${detail.title}: ${msg}`);
+          // A 429/5xx/network failure means the roster is incomplete; abort
+          // this media so the outer catch records it instead of persisting a
+          // partial cast.
+          if (e instanceof FandomTransientError) throw e;
         }
       }
       characterCandidates = characterCandidates.filter((c) => c.name.length > 0);

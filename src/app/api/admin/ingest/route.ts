@@ -14,7 +14,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { fetchMediaDetail } from "@/lib/anilist";
 import { saveMediaRelations } from "@/lib/media-relations";
-import { fetchCharacterWikitextSmart, fetchFandomCategoryCharacters, isValidWikiTarget, cleanWikitextForLLM } from "@/lib/fandom";
+import { fetchCharacterWikitextSmart, fetchFandomCategoryCharacters, FandomTransientError, isValidWikiTarget, cleanWikitextForLLM } from "@/lib/fandom";
 import { getExtractionSettings } from "@/lib/ai-config";
 import { parseCharacterWikitext, type GeminiParsedCharacter } from "@/lib/gemini";
 import { resolveNames, resolveCharacterName, resolveFactionName } from "@/lib/name-resolution";
@@ -375,6 +375,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ mediaId: media.id, results });
   } catch (err) {
+    if (err instanceof FandomTransientError) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((err.retryAfterMs ?? 60_000) / 1000));
+      return NextResponse.json(
+        { error: err.message, retryAfterSeconds },
+        { status: 503, headers: { "Retry-After": String(retryAfterSeconds) } },
+      );
+    }
     console.error("Ingest error:", err);
     return NextResponse.json({ error: "Ingestion failed" }, { status: 500 });
   }
