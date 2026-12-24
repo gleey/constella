@@ -1558,11 +1558,37 @@ export async function resolveFandomWikiSubdomain(
     return bestCand;
   }
 
-  // Hub sections carry only a handful of characters. When AniList already
-  // provides a decent cast, prefer the hub only as a supplement — fall through
-  // to the alt-source roster instead of replacing a good AniList cast with a
-  // tiny hub list. (The hub is still better than nothing for a bare roster.)
+  // Hub sections carry only a handful of characters. Even when AniList has a
+  // thin cast, a dedicated wiki that unified search missed (e.g. Dungeon
+  // Odyssey → dungeon-odyssey.fandom.com) is always preferable to a hub page
+  // ("koreanwebtoons#Dungeon_Odyssey") — the hub was the cause of 60+ catalog
+  // items being mapped to empty aggregator pages. Try the title-slug probe
+  // before falling back to any hub.
   if (discovered && minAnilistCharacters < 10) {
+    const slugGuess = toSlug(cleaned);
+    if (slugGuess && slugGuess.length >= 4) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4000);
+        const res = await fetch(
+          `${apiUrl(slugGuess)}?action=query&meta=siteinfo&siprop=general|statistics&format=json`,
+          { headers: { "User-Agent": "SpoilerFreeMap/1.0" }, signal: controller.signal },
+        );
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          const json = await res.json();
+          const articles: number = json?.query?.statistics?.articles || 0;
+          const verified = articles >= 5 && (await verifyWikiHasSeriesContent(slugGuess, seriesTitle, synonyms));
+          if (verified) {
+            wikiSubdomainCache.set(cacheKey, slugGuess);
+            persistWikiCache(wikiSubdomainCache);
+            return slugGuess;
+          }
+        }
+      } catch {
+        // fall through to hub
+      }
+    }
     wikiSubdomainCache.set(cacheKey, discovered);
     persistWikiCache(wikiSubdomainCache);
     return discovered;
