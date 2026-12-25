@@ -31,6 +31,10 @@ interface MonitorRow {
   model: string;
   apiKeySet: boolean;
   apiKeyMasked: string | null;
+  fallbackBaseUrl: string;
+  fallbackModel: string;
+  fallbackApiKeySet: boolean;
+  fallbackApiKeyMasked: string | null;
 }
 
 const DEFAULT_EXTRACTION: ExtractionRow = {
@@ -39,6 +43,7 @@ const DEFAULT_EXTRACTION: ExtractionRow = {
 
 const EMPTY_MONITOR: MonitorRow = {
   baseUrl: "", model: "", apiKeySet: false, apiKeyMasked: null,
+  fallbackBaseUrl: "", fallbackModel: "", fallbackApiKeySet: false, fallbackApiKeyMasked: null,
 };
 
 function slugify(label: string): string {
@@ -60,6 +65,8 @@ export default function AiSettingsPage() {
   const [monitor, setMonitor] = useState<MonitorRow>(EMPTY_MONITOR);
   const [monitorKeyInput, setMonitorKeyInput] = useState("");
   const [monitorClearKey, setMonitorClearKey] = useState(false);
+  const [monitorFallbackKeyInput, setMonitorFallbackKeyInput] = useState("");
+  const [monitorFallbackClearKey, setMonitorFallbackClearKey] = useState(false);
   const [monitorSaving, setMonitorSaving] = useState(false);
   const [monitorMsg, setMonitorMsg] = useState<string | null>(null);
   const [monitorError, setMonitorError] = useState<string | null>(null);
@@ -119,13 +126,33 @@ export default function AiSettingsPage() {
           baseUrl: monitor.baseUrl,
           model: monitor.model,
           apiKey: monitorClearKey ? null : monitorKeyInput.trim() ? monitorKeyInput.trim() : undefined,
+          fallbackBaseUrl: monitor.fallbackBaseUrl,
+          fallbackModel: monitor.fallbackModel,
+          fallbackApiKey: monitorFallbackClearKey
+            ? null
+            : monitorFallbackKeyInput.trim()
+              ? monitorFallbackKeyInput.trim()
+              : undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
-      const { baseUrl, model, apiKeySet, apiKeyMasked } = data as MonitorRow;
-      setMonitor({ baseUrl: baseUrl ?? "", model: model ?? "", apiKeySet: !!apiKeySet, apiKeyMasked: apiKeyMasked ?? null });
+      const {
+        baseUrl, model, apiKeySet, apiKeyMasked,
+        fallbackBaseUrl, fallbackModel, fallbackApiKeySet, fallbackApiKeyMasked,
+      } = data as MonitorRow;
+      setMonitor({
+        baseUrl: baseUrl ?? "",
+        model: model ?? "",
+        apiKeySet: !!apiKeySet,
+        apiKeyMasked: apiKeyMasked ?? null,
+        fallbackBaseUrl: fallbackBaseUrl ?? "",
+        fallbackModel: fallbackModel ?? "",
+        fallbackApiKeySet: !!fallbackApiKeySet,
+        fallbackApiKeyMasked: fallbackApiKeyMasked ?? null,
+      });
       setMonitorKeyInput(""); setMonitorClearKey(false);
+      setMonitorFallbackKeyInput(""); setMonitorFallbackClearKey(false);
       setMonitorMsg("LLM Monitor tersimpan. Berlaku pada batch berikutnya.");
     } catch (e) {
       setMonitorError(e instanceof Error ? e.message : String(e));
@@ -327,45 +354,91 @@ export default function AiSettingsPage() {
         <p className="text-xs text-slate-500 leading-relaxed">
           Provider terpisah dari AI extraction. Dipanggil sekali setelah batch selesai untuk menganalisis log + audit;
           tidak mengubah kode/DB. Endpoint harus OpenAI-compatible dan base URL diawali https://.
-          Kosongkan Base URL dan Model untuk menonaktifkan. Disimpan di /opt/constella/.env.monitor.
+          Provider fallback dicoba otomatis bila provider utama gagal (timeout, network, HTTP 4xx/5xx, atau respons kosong).
+          Kosongkan semua Base URL dan Model untuk menonaktifkan. Disimpan di /opt/constella/.env.monitor.
         </p>
         {monitorError && <div className="rounded-lg bg-red-500/10 ring-1 ring-red-500/40 text-red-300 px-3 py-2 text-sm">{monitorError}</div>}
         {monitorMsg && <div className="rounded-lg bg-emerald-500/10 ring-1 ring-emerald-500/40 text-emerald-300 px-3 py-2 text-sm">{monitorMsg}</div>}
-        <div>
-          <label className={labelCls}>Base URL</label>
-          <input
-            className={inputCls}
-            value={monitor.baseUrl}
-            onChange={(e) => setMonitor((v) => ({ ...v, baseUrl: e.target.value }))}
-            placeholder="https://api.deepseek.com/v1"
-          />
-        </div>
-        <div>
-          <label className={labelCls}>Model</label>
-          <input
-            className={inputCls}
-            value={monitor.model}
-            onChange={(e) => setMonitor((v) => ({ ...v, model: e.target.value }))}
-            placeholder="deepseek-chat"
-          />
-        </div>
-        <div>
-          <label className={labelCls}>
-            {monitor.apiKeyMasked ? `API Key — tersimpan ${monitor.apiKeyMasked}` : "API Key — belum terisi"}
-          </label>
-          <input
-            type="password" autoComplete="new-password"
-            className={inputCls}
-            value={monitorKeyInput}
-            onChange={(e) => { setMonitorKeyInput(e.target.value); setMonitorClearKey(false); }}
-            placeholder={monitor.apiKeySet ? "Ketik untuk mengganti; kosong = tetap" : "sk-…"}
-          />
-          {monitor.apiKeySet && (
-            <label className="flex items-center gap-2 text-xs text-slate-400 mt-1.5 cursor-pointer">
-              <input type="checkbox" checked={monitorClearKey} onChange={(e) => setMonitorClearKey(e.target.checked)} />
-              Kosongkan API key tersimpan
-            </label>
-          )}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-xl bg-black/20 ring-1 ring-white/5 p-3 space-y-3">
+            <h3 className="text-sm font-semibold text-white">Provider utama</h3>
+            <div>
+              <label className={labelCls}>Base URL</label>
+              <input
+                className={inputCls}
+                value={monitor.baseUrl}
+                onChange={(e) => setMonitor((v) => ({ ...v, baseUrl: e.target.value }))}
+                placeholder="https://api.deepseek.com/v1"
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Model</label>
+              <input
+                className={inputCls}
+                value={monitor.model}
+                onChange={(e) => setMonitor((v) => ({ ...v, model: e.target.value }))}
+                placeholder="deepseek-chat"
+              />
+            </div>
+            <div>
+              <label className={labelCls}>
+                {monitor.apiKeyMasked ? `API Key — tersimpan ${monitor.apiKeyMasked}` : "API Key — belum terisi"}
+              </label>
+              <input
+                type="password" autoComplete="new-password"
+                className={inputCls}
+                value={monitorKeyInput}
+                onChange={(e) => { setMonitorKeyInput(e.target.value); setMonitorClearKey(false); }}
+                placeholder={monitor.apiKeySet ? "Ketik untuk mengganti; kosong = tetap" : "sk-…"}
+              />
+              {monitor.apiKeySet && (
+                <label className="flex items-center gap-2 text-xs text-slate-400 mt-1.5 cursor-pointer">
+                  <input type="checkbox" checked={monitorClearKey} onChange={(e) => setMonitorClearKey(e.target.checked)} />
+                  Kosongkan API key tersimpan
+                </label>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-black/20 ring-1 ring-white/5 p-3 space-y-3">
+            <h3 className="text-sm font-semibold text-white">Fallback (opsional)</h3>
+            <div>
+              <label className={labelCls}>Base URL fallback</label>
+              <input
+                className={inputCls}
+                value={monitor.fallbackBaseUrl}
+                onChange={(e) => setMonitor((v) => ({ ...v, fallbackBaseUrl: e.target.value }))}
+                placeholder="https://api.example.com/v1"
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Model fallback</label>
+              <input
+                className={inputCls}
+                value={monitor.fallbackModel}
+                onChange={(e) => setMonitor((v) => ({ ...v, fallbackModel: e.target.value }))}
+                placeholder="model-cadangan"
+              />
+            </div>
+            <div>
+              <label className={labelCls}>
+                {monitor.fallbackApiKeyMasked ? `API Key — tersimpan ${monitor.fallbackApiKeyMasked}` : "API Key — belum terisi"}
+              </label>
+              <input
+                type="password" autoComplete="new-password"
+                className={inputCls}
+                value={monitorFallbackKeyInput}
+                onChange={(e) => { setMonitorFallbackKeyInput(e.target.value); setMonitorFallbackClearKey(false); }}
+                placeholder={monitor.fallbackApiKeySet ? "Ketik untuk mengganti; kosong = tetap" : "sk-…"}
+              />
+              {monitor.fallbackApiKeySet && (
+                <label className="flex items-center gap-2 text-xs text-slate-400 mt-1.5 cursor-pointer">
+                  <input type="checkbox" checked={monitorFallbackClearKey} onChange={(e) => setMonitorFallbackClearKey(e.target.checked)} />
+                  Kosongkan API key fallback tersimpan
+                </label>
+              )}
+            </div>
+          </div>
         </div>
         <button
           type="button" onClick={saveMonitor} disabled={monitorSaving}

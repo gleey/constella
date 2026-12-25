@@ -383,6 +383,7 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
               }}
               selectedNodeId={selectedNodeId}
               focusNodeId={focusNodeId}
+              panelOpen={selectedNode !== null}
             />
 
             {/* Legends: faction colours, debut-unknown marker, relation categories.

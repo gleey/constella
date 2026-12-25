@@ -2,11 +2,17 @@ export interface MonitorConfig {
   baseUrl: string;
   model: string;
   apiKey: string;
+  fallbackBaseUrl: string;
+  fallbackModel: string;
+  fallbackApiKey: string;
 }
 
 const KEY_BASE_URL = "MONITOR_LLM_BASE_URL";
 const KEY_MODEL = "MONITOR_LLM_MODEL";
 const KEY_API_KEY = "MONITOR_LLM_API_KEY";
+const KEY_FALLBACK_BASE_URL = "MONITOR_LLM_FALLBACK_BASE_URL";
+const KEY_FALLBACK_MODEL = "MONITOR_LLM_FALLBACK_MODEL";
+const KEY_FALLBACK_API_KEY = "MONITOR_LLM_FALLBACK_API_KEY";
 
 function unquote(value: string): string {
   if (value.length >= 2) {
@@ -32,6 +38,9 @@ export function parseMonitorEnv(text: string): MonitorConfig {
     baseUrl: values[KEY_BASE_URL] || "",
     model: values[KEY_MODEL] || "",
     apiKey: values[KEY_API_KEY] || "",
+    fallbackBaseUrl: values[KEY_FALLBACK_BASE_URL] || "",
+    fallbackModel: values[KEY_FALLBACK_MODEL] || "",
+    fallbackApiKey: values[KEY_FALLBACK_API_KEY] || "",
   };
 }
 
@@ -40,6 +49,9 @@ export function formatMonitorEnv(config: MonitorConfig): string {
     `${KEY_BASE_URL}=${config.baseUrl}`,
     `${KEY_API_KEY}=${config.apiKey}`,
     `${KEY_MODEL}=${config.model}`,
+    `${KEY_FALLBACK_BASE_URL}=${config.fallbackBaseUrl}`,
+    `${KEY_FALLBACK_API_KEY}=${config.fallbackApiKey}`,
+    `${KEY_FALLBACK_MODEL}=${config.fallbackModel}`,
     "",
   ].join("\n");
 }

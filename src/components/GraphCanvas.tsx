@@ -12,6 +12,7 @@ interface Props {
   onNodeClick: (nodeId: string) => void;
   selectedNodeId?: string | null;
   focusNodeId?: string | null;
+  panelOpen?: boolean;
 }
 
 const UNAFFILIATED_ID = "__unaffiliated__";
@@ -120,6 +121,7 @@ export default function GraphCanvas({
   onNodeClick,
   selectedNodeId,
   focusNodeId,
+  panelOpen = false,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
@@ -139,30 +141,58 @@ export default function GraphCanvas({
   // Handle focusNodeId changes (e.g. from search bar or related click)
   useEffect(() => {
     const cy = cyRef.current;
-    if (!cy || !focusNodeId) return;
+    if (!cy || !focusNodeId || !panelOpen) return;
 
     const target = cy.getElementById(focusNodeId);
-    if (target && target.length > 0) {
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        cy.center(target);
-        cy.zoom(1.3);
+    if (!target || target.length === 0) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const mobile = window.matchMedia("(max-width: 639px)").matches;
+    const container = cy.container();
+    const width = container?.clientWidth ?? 0;
+    const height = container?.clientHeight ?? 0;
+    const zoom = 1.3;
+
+    if (mobile && width > 0 && height > 0) {
+      // The mobile character sheet covers the bottom part of the graph.
+      // Anchor the focused node in the uncovered upper area instead of
+      // centering it behind the sheet. Cytoscape: rendered = pos * zoom + pan.
+      const position = target.position();
+      const pan = {
+        x: width / 2 - position.x * zoom,
+        y: height * 0.27 - position.y * zoom,
+      };
+      if (reducedMotion) {
+        cy.zoom(zoom);
+        cy.pan(pan);
       } else {
         cy.animate({
-          center: { eles: target },
-          zoom: 1.3,
+          pan,
+          zoom,
           duration: 500,
           easing: "ease-out-cubic",
         });
       }
-      target.addClass("highlighted");
-      const timer = setTimeout(() => {
-        if (cyRef.current === cy && !cy.destroyed()) {
-          target.removeClass("highlighted");
-        }
-      }, 1500);
-      return () => clearTimeout(timer);
+    } else if (reducedMotion) {
+      cy.center(target);
+      cy.zoom(zoom);
+    } else {
+      cy.animate({
+        center: { eles: target },
+        zoom,
+        duration: 500,
+        easing: "ease-out-cubic",
+      });
     }
-  }, [focusNodeId]);
+
+    target.addClass("highlighted");
+    const timer = setTimeout(() => {
+      if (cyRef.current === cy && !cy.destroyed()) {
+        target.removeClass("highlighted");
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [focusNodeId, panelOpen]);
 
   // Highlight selected node. Runs before the init effect on mount/data
   // changes, so it records the latest selection for applySelectionView()

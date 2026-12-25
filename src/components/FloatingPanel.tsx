@@ -60,7 +60,7 @@ export default function FloatingPanel({
     .filter((r) => r.partner !== undefined);
 
   return (
-    <div className="fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-4 sm:right-4 z-40 w-full sm:w-96 sm:max-w-[calc(100vw-2rem)] max-h-[70dvh] sm:max-h-[calc(100vh-6rem)] bg-[#0d1322]/95 backdrop-blur-2xl ring-1 ring-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl shadow-black/50 overflow-hidden flex flex-col animate-fade-in sm:animate-slide-in-right text-slate-200 pb-[env(safe-area-inset-bottom)] sm:pb-0">
+    <div className="fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-4 sm:right-4 z-40 w-full sm:w-96 sm:max-w-[calc(100vw-2rem)] max-h-[44dvh] sm:max-h-[calc(100vh-6rem)] bg-[#0d1322]/95 backdrop-blur-2xl ring-1 ring-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl shadow-black/50 overflow-hidden flex flex-col animate-fade-in sm:animate-slide-in-right text-slate-200 pb-[env(safe-area-inset-bottom)] sm:pb-0">
       {/* Faction accent bar */}
       <div
         className="h-0.5 w-full shrink-0"
@@ -69,7 +69,7 @@ export default function FloatingPanel({
       />
 
       {/* Header with avatar & status */}
-      <div className="relative p-5 pb-4 border-b border-white/5">
+      <div className="relative p-4 pb-3 sm:p-5 sm:pb-4 border-b border-white/5">
         <button
           onClick={onClose}
           className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center ring-1 ring-white/10 transition-colors z-10 cursor-pointer"
@@ -82,7 +82,7 @@ export default function FloatingPanel({
 
         <div className="flex items-start gap-4">
           <div
-            className="relative w-16 h-16 rounded-2xl overflow-hidden bg-[#161f30] shrink-0 shadow-lg shadow-black/40"
+            className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden bg-[#161f30] shrink-0 shadow-lg shadow-black/40"
             style={{ boxShadow: `0 0 0 2px ${factionColor}55` }}
           >
             {node.imageUrl ? (
@@ -172,7 +172,7 @@ export default function FloatingPanel({
       </div>
 
       {/* Scrollable content body */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-5">
+      <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4 sm:p-5 sm:space-y-5">
         {/* Description section */}
         <div>
           <h3 className="text-[11px] font-bold text-[#a5b4fc] uppercase tracking-wider mb-2 flex items-center justify-between">

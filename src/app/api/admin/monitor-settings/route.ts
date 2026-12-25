@@ -1,8 +1,10 @@
 /**
  * GET/PUT /api/admin/monitor-settings
  * Read-only batch monitor LLM config stored in .env.monitor (separate from
- * extraction AI providers). GET never returns the plaintext API key.
- * PUT: apiKey omitted/"" keeps the stored key, null clears it, non-empty sets it.
+ * extraction AI providers). Primary provider plus an optional fallback
+ * provider tried when the primary call fails. GET never returns plaintext
+ * API keys. PUT: apiKey/fallbackApiKey omitted/"" keeps the stored key,
+ * null clears it, non-empty sets it.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { promises as fs } from "node:fs";
@@ -20,7 +22,14 @@ async function readMonitorConfig(): Promise<MonitorConfig> {
     return parseMonitorEnv(await fs.readFile(monitorEnvPath(), "utf8"));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      return { baseUrl: "", model: "", apiKey: "" };
+      return {
+        baseUrl: "",
+        model: "",
+        apiKey: "",
+        fallbackBaseUrl: "",
+        fallbackModel: "",
+        fallbackApiKey: "",
+      };
     }
     throw err;
   }
@@ -32,7 +41,21 @@ function publicView(config: MonitorConfig) {
     model: config.model,
     apiKeySet: Boolean(config.apiKey),
     apiKeyMasked: maskKey(config.apiKey || null),
+    fallbackBaseUrl: config.fallbackBaseUrl,
+    fallbackModel: config.fallbackModel,
+    fallbackApiKeySet: Boolean(config.fallbackApiKey),
+    fallbackApiKeyMasked: maskKey(config.fallbackApiKey || null),
   };
+}
+
+function textField(raw: unknown, existing: string): string {
+  return typeof raw === "string" ? raw.trim() : existing;
+}
+
+function updatedKey(raw: unknown, existing: string): string {
+  if (raw === null) return "";
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  return existing;
 }
 
 export async function GET(req: NextRequest) {
@@ -62,23 +85,41 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 
-  const baseUrl = typeof raw.baseUrl === "string" ? raw.baseUrl.trim() : existing.baseUrl;
-  const model = typeof raw.model === "string" ? raw.model.trim() : existing.model;
-  let apiKey = existing.apiKey;
-  if (raw.apiKey === null) apiKey = "";
-  else if (typeof raw.apiKey === "string" && raw.apiKey.trim()) apiKey = raw.apiKey.trim();
+  const baseUrl = textField(raw.baseUrl, existing.baseUrl);
+  const model = textField(raw.model, existing.model);
+  const fallbackBaseUrl = textField(raw.fallbackBaseUrl, existing.fallbackBaseUrl);
+  const fallbackModel = textField(raw.fallbackModel, existing.fallbackModel);
+  const apiKey = updatedKey(raw.apiKey, existing.apiKey);
+  const fallbackApiKey = updatedKey(raw.fallbackApiKey, existing.fallbackApiKey);
 
-  if (/[\r\n]/.test(baseUrl) || /[\r\n]/.test(model) || /[\r\n]/.test(apiKey)) {
+  const fields = [baseUrl, model, apiKey, fallbackBaseUrl, fallbackModel, fallbackApiKey];
+  if (fields.some((value) => /[\r\n]/.test(value))) {
     return NextResponse.json({ error: "Nilai tidak boleh mengandung baris baru" }, { status: 422 });
   }
-  if (baseUrl && !/^https:\/\/\S+$/.test(baseUrl)) {
-    return NextResponse.json({ error: "Base URL harus diawali https:// tanpa spasi" }, { status: 422 });
-  }
   if (Boolean(baseUrl) !== Boolean(model)) {
-    return NextResponse.json({ error: "Isi Base URL dan Model keduanya, atau kosongkan keduanya untuk menonaktifkan" }, { status: 422 });
+    return NextResponse.json({ error: "Isi Base URL dan Model utama keduanya, atau kosongkan keduanya untuk menonaktifkan" }, { status: 422 });
+  }
+  if (Boolean(fallbackBaseUrl) !== Boolean(fallbackModel)) {
+    return NextResponse.json({ error: "Isi Base URL dan Model fallback keduanya, atau kosongkan keduanya" }, { status: 422 });
+  }
+  if ((fallbackBaseUrl || fallbackModel) && !(baseUrl || model)) {
+    return NextResponse.json({ error: "Provider fallback membutuhkan provider utama; kosongkan semuanya untuk menonaktifkan" }, { status: 422 });
+  }
+  if (baseUrl && !/^https:\/\/\S+$/.test(baseUrl)) {
+    return NextResponse.json({ error: "Base URL utama harus diawali https:// tanpa spasi" }, { status: 422 });
+  }
+  if (fallbackBaseUrl && !/^https:\/\/\S+$/.test(fallbackBaseUrl)) {
+    return NextResponse.json({ error: "Base URL fallback harus diawali https:// tanpa spasi" }, { status: 422 });
   }
 
-  const next: MonitorConfig = { baseUrl, model, apiKey };
+  const next: MonitorConfig = {
+    baseUrl,
+    model,
+    apiKey,
+    fallbackBaseUrl,
+    fallbackModel,
+    fallbackApiKey,
+  };
   try {
     const file = monitorEnvPath();
     await fs.mkdir(path.dirname(file), { recursive: true });

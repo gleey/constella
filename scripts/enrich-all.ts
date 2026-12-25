@@ -908,7 +908,13 @@ async function main() {
   );
 
   console.log("\n======================================================");
-  console.log("SELURUH DATA KATALOG TELAH BERHASIL DIPERKAYA VIA API!");
+  if (networkAborts > 0) {
+    console.log(`RUN DIHENTIKAN: ${networkAborts} abort jaringan — periksa log lalu lanjutkan dengan --resume.`);
+  } else if (budget.exhausted) {
+    console.log("RUN DIHENTIKAN: anggaran LLM tercapai — lanjutkan dengan --resume.");
+  } else {
+    console.log("SELURUH DATA KATALOG TELAH BERHASIL DIPERKAYA VIA API!");
+  }
   console.log("======================================================");
 }
 
