@@ -196,6 +196,18 @@ async function main() {
   assert.equal(junkDescs.descriptions.length, 0);
   assert.equal(junkDescs.noInfo, true);
 
+  // Relationships without descriptions are still usable lore (not NO-INFO).
+  const relOnly = normalizeGeminiOutput(
+    {
+      introducedAtChapter: 2,
+      relationships: [{ targetName: "A", relationType: "Ally", validFrom: 2 }],
+    },
+    100,
+  );
+  assert.equal(relOnly.descriptions.length, 0);
+  assert.equal(relOnly.relationships.length, 1);
+  assert.equal(relOnly.noInfo, false);
+
   // P1/N11: a trailing light meta sentence is trimmed, real lore survives.
   const lightMeta = normalizeGeminiOutput(
     {

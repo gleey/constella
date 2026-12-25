@@ -460,7 +460,8 @@ export function normalizeGeminiOutput(rawInput: unknown, totalChapters: number, 
     introducedAtChapter,
     // P1.10/P1.14: no usable description means no character lore, whether the
     // model returned a bare {} or only meta/no-info text that was filtered out.
-    noInfo: descriptions.length === 0,
+    // Explicit relationships are still usable lore on their own.
+    noInfo: descriptions.length === 0 && relationships.length === 0,
     descriptions,
     statuses,
     relationships,
