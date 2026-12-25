@@ -48,7 +48,7 @@ import { saveMediaRelations } from "./media-relations";
 import { validateTemporalBounds } from "./temporal";
 import { lastAppearanceAfterDebut } from "./character-timeline";
 import { resolveTotalChapters } from "./chapter-count";
-import { acquireSyncLock, SYNC_LOCKS } from "./sync-lock";
+import { acquireSyncLock, isSyncLockHeld, SYNC_LOCKS, type SyncLockHandle } from "./sync-lock";
 import { recordProvenance, type ProvenanceSource } from "./provenance";
 import { isBrokenImageUrl } from "./auto-sync";
 
@@ -306,13 +306,28 @@ export function getBackgroundSyncStatus(): BackgroundSyncState {
  * Uses ONLY AniList GraphQL + Fandom MediaWiki APIs. Zero AI token consumption.
  * All API responses are cached in-memory (6-12h TTL).
  */
-async function runCatalogSync(targetAnilistId?: number, runId = 0) {
-  const lock = targetAnilistId
-    ? { acquired: true, release: async () => {} }
-    : await acquireSyncLock(SYNC_LOCKS.CATALOG);
-  if (!lock.acquired) {
-    addLog("[Catalog Sync] Dilewati: proses catalog sync CLI/lain sedang memegang advisory lock PostgreSQL.");
-    return;
+async function runCatalogSync(
+  targetAnilistId?: number,
+  runId = 0,
+): Promise<"completed" | "cancelled" | "skipped"> {
+  const noop: SyncLockHandle = { acquired: true, release: async () => {} };
+  let lock: SyncLockHandle = noop;
+  let loreLock: SyncLockHandle = noop;
+  if (!targetAnilistId) {
+    lock = await acquireSyncLock(SYNC_LOCKS.CATALOG);
+    if (!lock.acquired) {
+      addLog("[Catalog Sync] Dilewati: proses catalog sync CLI/lain sedang memegang advisory lock PostgreSQL.");
+      return "skipped";
+    }
+    // Cross-lock with lore sync / CLI batch chain: both jobs share upstream
+    // Fandom rate limits, so catalog sync must never overlap them even if the
+    // scheduler's pre-check raced with a batch starting.
+    loreLock = await acquireSyncLock(SYNC_LOCKS.LORE);
+    if (!loreLock.acquired) {
+      await lock.release();
+      addLog("[Catalog Sync] Dilewati: proses lore sync/batch sedang memegang advisory lock PostgreSQL.");
+      return "skipped";
+    }
   }
 
   await pruneSyncLogs();
@@ -351,8 +366,10 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
 
   addLog(`[Catalog Sync] Memulai sinkronisasi katalog untuk ${targets.length} seri (AniList + Fandom, tanpa AI)...`);
 
+  let cancelled = false;
   for (let sIdx = 0; sIdx < targets.length; sIdx++) {
     if (!isRunActive(runId)) {
+      cancelled = true;
       addLog("[Catalog Sync] Proses dibatalkan oleh pengguna.");
       break;
     }
@@ -874,8 +891,18 @@ async function runCatalogSync(targetAnilistId?: number, runId = 0) {
     }
   }
 
-  addLog("[Catalog Sync] Sinkronisasi katalog selesai!");
+  if (cancelled || !isRunActive(runId)) {
+    if (!cancelled) addLog("[Catalog Sync] Proses dibatalkan oleh pengguna.");
+    return "cancelled";
+  }
+  addLog(
+    targetAnilistId
+      ? "[Catalog Sync] Sinkronisasi seri selesai!"
+      : CATALOG_COMPLETE_LOG,
+  );
+  return "completed";
   } finally {
+    await loreLock.release();
     await lock.release();
   }
 }
@@ -1488,7 +1515,9 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0, 
 // Public API
 // ---------------------------------------------------------------------------
 
-function finishSync(runId: number) {
+type CatalogRunOutcome = "completed" | "cancelled" | "skipped" | "error";
+
+function finishSync(runId: number, catalogOutcome?: CatalogRunOutcome) {
   // A stale run (cancelled, then replaced by a new one) must not touch state.
   if (runId !== control.activeRunId) return;
   const finishedAt = new Date().toISOString();
@@ -1501,9 +1530,13 @@ function finishSync(runId: number) {
   globalState.networkFailures = getNetworkFailures();
   globalState.llmAttempts = getLlmRequestAttempts();
   globalState.llmTimeouts = getLlmTimeouts();
-  if (!wasCancelled) globalState.progress = 100;
+  if (catalogOutcome === undefined) {
+    if (!wasCancelled) globalState.progress = 100;
+  } else if (catalogOutcome === "completed") {
+    globalState.progress = 100;
+  }
   if (globalState.syncMode === "catalog") {
-    globalState.lastCatalogSync = finishedAt;
+    if (catalogOutcome === "completed") globalState.lastCatalogSync = finishedAt;
   } else if (globalState.syncMode === "lore") {
     globalState.lastLoreSync = finishedAt;
   }
@@ -1528,11 +1561,10 @@ export function stopBackgroundSync(): { stopped: boolean; message: string } {
   return { stopped: true, message: "Sinkronisasi dihentikan. Menunggu langkah terakhir selesai." };
 }
 
-/**
- * Start Tier 1 catalog sync (NO AI, cached API calls only).
- * Safe to run automatically — zero token cost.
- */
-export function startCatalogSync(targetAnilistId?: number): { started: boolean; message: string } {
+function startCatalogSyncInternal(
+  targetAnilistId?: number,
+  onFinished?: (outcome: CatalogRunOutcome) => void,
+): { started: boolean; message: string } {
   if (globalState.isRunning) {
     return {
       started: false,
@@ -1552,16 +1584,31 @@ export function startCatalogSync(targetAnilistId?: number): { started: boolean; 
   globalState.lastError = null;
 
   setImmediate(() => {
+    let outcome: CatalogRunOutcome = "error";
     runCatalogSync(targetAnilistId, runId)
-      .then(() => finishSync(runId))
+      .then((result) => {
+        outcome = result;
+      })
       .catch((err) => {
         console.error("Catalog sync fatal error:", err);
         globalState.lastError = err.message;
-        finishSync(runId);
+        outcome = "error";
+      })
+      .finally(() => {
+        finishSync(runId, outcome);
+        onFinished?.(outcome);
       });
   });
 
   return { started: true, message: "Catalog sync dimulai (tanpa AI, cached)." };
+}
+
+/**
+ * Start Tier 1 catalog sync (NO AI, cached API calls only).
+ * Safe to run automatically — zero token cost.
+ */
+export function startCatalogSync(targetAnilistId?: number): { started: boolean; message: string } {
+  return startCatalogSyncInternal(targetAnilistId);
 }
 
 /**
@@ -1622,10 +1669,46 @@ export function startBackgroundSync(targetAnilistId?: number): { started: boolea
 // Background Daemon — runs Tier 1 (catalog) automatically + Tier 2 (lore) optionally
 // ---------------------------------------------------------------------------
 
+export const CATALOG_BOOT_DELAY_MS = 8_000;
+export const CATALOG_LORE_DEFER_MS = 5 * 60_000;
+export const CATALOG_COMPLETE_LOG = "[Catalog Sync] Sinkronisasi katalog selesai!";
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Delay until the next automatic full catalog sync, anchored to the last
+ * completed run rather than process boot so restarts and long sweeps never
+ * immediately loop back into a fresh full catalog run.
+ */
+export function computeNextCatalogDelayMs(opts: {
+  intervalHours: number;
+  lastCompletedAtMs: number | null;
+  nowMs: number;
+  bootDelayMs?: number;
+}): number {
+  const bootDelayMs = opts.bootDelayMs ?? CATALOG_BOOT_DELAY_MS;
+  const intervalMs = opts.intervalHours * 60 * 60 * 1000;
+  if (!opts.lastCompletedAtMs || !Number.isFinite(opts.lastCompletedAtMs)) {
+    return bootDelayMs;
+  }
+  const elapsed = opts.nowMs - opts.lastCompletedAtMs;
+  if (elapsed < 0) return intervalMs;
+  return Math.max(bootDelayMs, intervalMs - elapsed);
+}
+
+async function getLastCatalogCompletedAtMs(): Promise<number | null> {
+  const row = await prisma.syncLog.findFirst({
+    where: { mode: "catalog", message: CATALOG_COMPLETE_LOG },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  return row ? row.createdAt.getTime() : null;
+}
+
 let daemonStarted = false;
 
 /**
- * Background daemon that auto-runs catalog sync on startup + periodic intervals.
+ * Background daemon that auto-runs catalog sync on startup (only if overdue)
+ * and again `CATALOG_SYNC_INTERVAL_HOURS` after the last run finishes.
  * Tier 1 (catalog sync) always runs — NO AI token consumption.
  * Tier 2 (lore sync) runs only if ENABLE_AUTO_LORE_SYNC="true" — CONSUMES AI TOKENS.
  */
@@ -1640,13 +1723,14 @@ export function initBackgroundDaemon(intervalHours = 6) {
   const catalogEnvHours = parseInt(process.env.CATALOG_SYNC_INTERVAL_HOURS || "", 10);
   const catalogIntervalHours =
     Number.isFinite(catalogEnvHours) && catalogEnvHours > 0 ? catalogEnvHours : intervalHours;
+  const catalogIntervalMs = catalogIntervalHours * 60 * 60 * 1000;
   const loreIntervalHours = parseInt(process.env.LORE_SYNC_INTERVAL_HOURS || "168", 10);
   // Token-bounded automatic cycles: 0 = no batch limit (full run).
   const loreBatch = parseInt(process.env.LORE_SYNC_BATCH || "0", 10);
   const loreReview = process.env.LORE_SYNC_REVIEW === "true";
 
   addLog(
-    `Background daemon aktif (catalog interval: ${catalogIntervalHours} jam). Tier 1 tanpa AI.` +
+    `Background daemon aktif (catalog interval: ${catalogIntervalHours} jam setelah selesai). Tier 1 tanpa AI.` +
       (autoLoreSync
         ? ` Lore sync otomatis AKTIF setiap ${loreIntervalHours} jam` +
           ` (batch ${loreBatch > 0 ? `${loreBatch} seri` : "semua seri"},` +
@@ -1654,21 +1738,93 @@ export function initBackgroundDaemon(intervalHours = 6) {
         : " Lore sync manual (via admin panel)."),
   );
 
-  // Defer initial catalog run by 8 seconds
-  setTimeout(() => {
-    if (!globalState.isRunning) {
-      addLog("Menjalankan catalog sync otomatis awal...");
-      startCatalogSync();
-    }
-  }, 8000);
+  // Schedule next run relative to last completed full sync (persisted in SyncLog)
+  // and defer while lore/catalog jobs hold advisory locks so shared Fandom limits stay clear.
+  let catalogTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleCatalog = (delayMs: number) => {
+    if (catalogTimer) clearTimeout(catalogTimer);
+    catalogTimer = setTimeout(() => {
+      void runScheduledCatalog();
+    }, Math.min(Math.max(0, delayMs), MAX_TIMEOUT_MS));
+  };
 
-  // Periodic catalog interval (Tier 1 — no AI)
-  setInterval(() => {
-    if (!globalState.isRunning) {
-      addLog(`Menjalankan catalog sync otomatis berkala (${catalogIntervalHours} jam)...`);
-      startCatalogSync();
+  const runScheduledCatalog = async () => {
+    try {
+      if (globalState.isRunning) {
+        scheduleCatalog(CATALOG_LORE_DEFER_MS);
+        return;
+      }
+      const lastCompletedAtMs = await getLastCatalogCompletedAtMs();
+      const remainingMs = computeNextCatalogDelayMs({
+        intervalHours: catalogIntervalHours,
+        lastCompletedAtMs,
+        nowMs: Date.now(),
+        bootDelayMs: 0,
+      });
+      if (remainingMs > 0) {
+        addLog(
+          `[Catalog Sync] Otomatis ditunda ${Math.round(remainingMs / 60_000)} menit (baru selesai dalam <${catalogIntervalHours} jam).`,
+        );
+        scheduleCatalog(remainingMs);
+        return;
+      }
+      if (await isSyncLockHeld(SYNC_LOCKS.LORE)) {
+        addLog(
+          `[Catalog Sync] Otomatis ditunda ${Math.round(CATALOG_LORE_DEFER_MS / 60_000)} menit: lore sync/batch chain sedang memegang advisory lock.`,
+        );
+        scheduleCatalog(CATALOG_LORE_DEFER_MS);
+        return;
+      }
+      if (await isSyncLockHeld(SYNC_LOCKS.CATALOG)) {
+        addLog(
+          `[Catalog Sync] Otomatis ditunda ${Math.round(CATALOG_LORE_DEFER_MS / 60_000)} menit: catalog sync lain sedang memegang advisory lock.`,
+        );
+        scheduleCatalog(CATALOG_LORE_DEFER_MS);
+        return;
+      }
+      addLog(`Menjalankan catalog sync otomatis (interval: ${catalogIntervalHours} jam setelah selesai)...`);
+      const result = startCatalogSyncInternal(undefined, (outcome) => {
+        if (outcome === "skipped") {
+          addLog(
+            `[Catalog Sync] Otomatis ditunda ${Math.round(CATALOG_LORE_DEFER_MS / 60_000)} menit: advisory lock diambil proses lain.`,
+          );
+          scheduleCatalog(CATALOG_LORE_DEFER_MS);
+        } else {
+          scheduleCatalog(catalogIntervalMs);
+        }
+      });
+      if (!result.started) {
+        scheduleCatalog(CATALOG_LORE_DEFER_MS);
+      }
+    } catch (err) {
+      addLog(
+        `[Catalog Sync] Penjadwalan otomatis gagal: ${err instanceof Error ? err.message : String(err)}. Coba lagi 5 menit.`,
+      );
+      scheduleCatalog(CATALOG_LORE_DEFER_MS);
     }
-  }, catalogIntervalHours * 60 * 60 * 1000);
+  };
+
+  void (async () => {
+    try {
+      const lastCompletedAtMs = await getLastCatalogCompletedAtMs();
+      const initialDelayMs = computeNextCatalogDelayMs({
+        intervalHours: catalogIntervalHours,
+        lastCompletedAtMs,
+        nowMs: Date.now(),
+      });
+      if (initialDelayMs > CATALOG_BOOT_DELAY_MS) {
+        addLog(
+          `[Catalog Sync] Otomatis ditunda ${Math.round(initialDelayMs / 60_000)} menit (interval ${catalogIntervalHours} jam dari selesai terakhir).`,
+        );
+      }
+      scheduleCatalog(initialDelayMs);
+    } catch (err) {
+      addLog(
+        `[Catalog Sync] Gagal menentukan jadwal awal: ${err instanceof Error ? err.message : String(err)}. Coba lagi 5 menit.`,
+      );
+      scheduleCatalog(CATALOG_LORE_DEFER_MS);
+    }
+  })();
 
   // Periodic lore sync interval (Tier 2 — AI tokens, opt-in only)
   if (autoLoreSync) {

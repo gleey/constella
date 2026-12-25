@@ -56,3 +56,38 @@ export async function acquireSyncLock(lockId: number): Promise<SyncLockHandle> {
     return { acquired: true, release: async () => {} };
   }
 }
+
+/**
+ * Check whether a session-scoped PostgreSQL advisory lock (single bigint key)
+ * is currently held by any session. Uses a dedicated client and never acquires
+ * the lock itself. Fails closed (returns true) on DB errors so automatic sync
+ * defers rather than colliding with an active job.
+ */
+export async function isSyncLockHeld(lockId: number): Promise<boolean> {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) return true;
+
+  const client = new Client({ connectionString });
+  try {
+    await client.connect();
+    const res = await client.query<{ held: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM pg_locks
+         WHERE locktype = 'advisory'
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+           AND objsubid = 1
+           AND classid::bigint = ($1::bigint >> 32)
+           AND objid::bigint = ($1::bigint & 4294967295)
+           AND granted
+       ) AS held`,
+      [lockId],
+    );
+    return Boolean(res.rows[0]?.held);
+  } catch (err) {
+    console.warn(`[SyncLock] Could not inspect advisory lock ${lockId}:`, err instanceof Error ? err.message : err);
+    return true;
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
