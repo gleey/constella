@@ -8,6 +8,7 @@
 import { prisma } from "../src/lib/prisma";
 import { resolveFandomWikiSubdomain } from "../src/lib/fandom";
 import { mediaTitleForms } from "../src/lib/anilist";
+import { cacheClear } from "../src/lib/api-cache";
 
 export interface SeriesMapping {
   mediaId: string;
@@ -234,6 +235,11 @@ export async function buildSeriesConfigs(targetAnilistId?: number | null): Promi
         resolvedConfigs.push(result.value);
       }
     }
+
+    // Resolution fetches full wikitext pages into the unbounded in-memory
+    // api-cache. Drop those entries per batch so catalog-wide resolution stays
+    // bounded instead of exhausting the Node heap (batch11/12 OOM at ~138/393).
+    cacheClear();
 
     // Brief pause between batches to be a good API citizen
     if (i + RESOLVE_CONCURRENCY < toResolve.length) {
