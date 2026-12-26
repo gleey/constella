@@ -2102,6 +2102,28 @@ export function cleanWikitextForLLM(wikitext: string, maxChars = 5500): string {
 }
 
 /**
+ * Guard against MediaWiki opensearch returning unrelated top hits on shared hub
+ * wikis (e.g. "Hui-Su Lee" → "Marry My Husband" on webtoon.fandom.com). Only
+ * accept a search result whose title plausibly matches the queried name/alias.
+ */
+export function isPlausibleCharacterPageTitle(title: string, query: string): boolean {
+  const nTitle = normalizeTitleForMatch(title);
+  const nQuery = normalizeTitleForMatch(query);
+  if (!nTitle || !nQuery) {
+    const rawTitle = (title || "").toLowerCase().trim();
+    const rawQuery = (query || "").toLowerCase().trim();
+    return Boolean(rawQuery) && (rawTitle === rawQuery || rawTitle.includes(rawQuery));
+  }
+  const tWords = nTitle.split(" ");
+  const qWords = nQuery.split(" ");
+  if (qWords.every((w) => tWords.includes(w))) return true;
+  const qTokens = qWords.filter((t) => t.length > 2 && !MATCH_STOPWORDS.has(t));
+  if (qTokens.length === 0) return false;
+  const tTokens = tWords.filter((t) => t.length > 2 && !MATCH_STOPWORDS.has(t));
+  return qTokens.some((q) => tTokens.some((t) => tokensMatch(q, t)));
+}
+
+/**
  * Multi-tier intelligent wikitext fetcher:
  * 1. Try exact name
  * 2. Try each alias
@@ -2161,6 +2183,7 @@ export async function fetchCharacterWikitextSmart(
   if (!foundTitle) {
     const searchCandidates = await safeSearch(name, 3);
     for (const title of searchCandidates) {
+      if (!isPlausibleCharacterPageTitle(title, name)) continue;
       const textSearch = await safeFetch(title);
       if (textSearch) {
         foundTitle = title;
@@ -2176,6 +2199,10 @@ export async function fetchCharacterWikitextSmart(
       if (!alias.trim()) continue;
       const searchAlias = await safeSearch(alias, 3);
       for (const title of searchAlias) {
+        if (
+          !isPlausibleCharacterPageTitle(title, alias) &&
+          !isPlausibleCharacterPageTitle(title, name)
+        ) continue;
         const textSearch = await safeFetch(title);
         if (textSearch) {
           foundTitle = title;
