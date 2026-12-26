@@ -10,5 +10,8 @@ assert.equal(isPlausibleCharacterPageTitle("루시", "루시"), true);
 assert.equal(isPlausibleCharacterPageTitle("Marry My Husband", "Hui-Su Lee"), false);
 assert.equal(isPlausibleCharacterPageTitle("Mama (2013)", "Victoria Wood"), false);
 assert.equal(isPlausibleCharacterPageTitle("So Not My Type", "Theodore"), false);
+assert.equal(isPlausibleCharacterPageTitle("Manager Kim", "Credos"), false);
+assert.equal(isPlausibleCharacterPageTitle("Manager Kim", "Kim Jang-Cheol (김장철)"), false);
+assert.equal(isPlausibleCharacterPageTitle("Credos", "Lord Credos"), true);
 
 console.log("character wiki title tests passed");

@@ -2120,7 +2120,12 @@ export function isPlausibleCharacterPageTitle(title: string, query: string): boo
   const qTokens = qWords.filter((t) => t.length > 2 && !MATCH_STOPWORDS.has(t));
   if (qTokens.length === 0) return false;
   const tTokens = tWords.filter((t) => t.length > 2 && !MATCH_STOPWORDS.has(t));
-  return qTokens.some((q) => tTokens.some((t) => tokensMatch(q, t)));
+  if (tTokens.length === 0) return false;
+  // A single shared common token (e.g. "Kim") is not enough; one side must
+  // cover the other ("Credos" ↔ "Lord Credos", not "Kim Jang-Cheol" ↔ "Manager Kim").
+  const qCovered = qTokens.every((q) => tTokens.some((t) => tokensMatch(q, t)));
+  const tCovered = tTokens.every((t) => qTokens.some((q) => tokensMatch(q, t)));
+  return qCovered || tCovered;
 }
 
 /**
