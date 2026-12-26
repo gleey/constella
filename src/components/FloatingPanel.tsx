@@ -60,7 +60,7 @@ export default function FloatingPanel({
     .filter((r) => r.partner !== undefined);
 
   return (
-    <div className="fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-4 sm:right-4 z-40 w-full sm:w-96 sm:max-w-[calc(100vw-2rem)] max-h-[44dvh] sm:max-h-[calc(100vh-6rem)] bg-[#0d1322]/95 backdrop-blur-2xl ring-1 ring-white/10 rounded-t-2xl sm:rounded-2xl shadow-2xl shadow-black/50 overflow-hidden flex flex-col animate-fade-in sm:animate-slide-in-right text-slate-200 pb-[env(safe-area-inset-bottom)] sm:pb-0">
+    <div className="relative sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-4 sm:right-4 z-40 w-full shrink-0 sm:w-96 sm:max-w-[calc(100vw-2rem)] max-h-[42dvh] sm:max-h-[calc(100vh-6rem)] mt-2 sm:mt-0 bg-[#0d1322]/95 backdrop-blur-2xl ring-1 ring-white/10 rounded-2xl shadow-2xl shadow-black/50 overflow-hidden flex flex-col animate-fade-in sm:animate-slide-in-right text-slate-200">
       {/* Faction accent bar */}
       <div
         className="h-0.5 w-full shrink-0"

@@ -202,7 +202,7 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
   };
 
   return (
-    <div className="relative w-full h-[calc(100dvh-3.5rem)] sm:h-[calc(100vh-4rem)] bg-[#0A0B0D] overflow-hidden flex flex-col">
+    <div className="relative w-full h-[100dvh] sm:h-[calc(100vh-4rem)] bg-[#0A0B0D] overflow-hidden flex flex-col">
       {/* Top header / control bar.
           Mobile: baris 1 = judul + pencarian, baris 2 = slider selebar layar.
           Desktop: satu baris, slider di tengah. */}
@@ -239,12 +239,12 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
                   <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/10 text-[#a5b4fc] ring-1 ring-indigo-500/30 text-[10px] font-bold uppercase tracking-wide">
                     {media.type}
                   </span>
-                  <span className="truncate">
+                  <span className="hidden sm:inline truncate">
                     Chapters: {formatNumberingSource(media.chapterNumberingSource)}
                   </span>
                 </div>
                 {media.relations.length > 0 && (
-                  <div className="flex items-center gap-2 mt-0.5 text-[10px] text-slate-400 min-w-0">
+                  <div className="hidden sm:flex items-center gap-2 mt-0.5 text-[10px] text-slate-400 min-w-0">
                     {media.relations.map((r) => {
                       return r.mediaId ? (
                         <Link
@@ -295,10 +295,28 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
             <button
               type="button"
               onClick={copyChapterLink}
-              className="h-9 rounded-full bg-white/5 px-3 text-[11px] font-semibold text-slate-300 ring-1 ring-white/10 transition-colors hover:bg-white/10 hover:text-white"
+              className="w-9 sm:w-auto h-9 rounded-full bg-white/5 px-0 sm:px-3 text-[11px] font-semibold text-slate-300 ring-1 ring-white/10 transition-colors hover:bg-white/10 hover:text-white flex items-center justify-center"
               title={copyFailed ? "Clipboard unavailable. Copy the URL from the address bar." : "Copy a link to this chapter"}
+              aria-label="Copy a link to this chapter"
             >
-              {copiedChapter === chapter ? "Copied!" : copyFailed ? "Copy failed" : "Share chapter"}
+              {copiedChapter === chapter ? (
+                <>
+                  <span className="sm:hidden text-emerald-300">✓</span>
+                  <span className="hidden sm:inline">Copied!</span>
+                </>
+              ) : copyFailed ? (
+                <>
+                  <span className="sm:hidden text-rose-300">!</span>
+                  <span className="hidden sm:inline">Copy failed</span>
+                </>
+              ) : (
+                <>
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-4 h-4 sm:hidden">
+                    <path d="M8 12l4-4M7.5 8.5l-1.8 1.8a2.8 2.8 0 004 4l1.8-1.8M12.5 11.5l1.8-1.8a2.8 2.8 0 00-4-4L8.5 7.5" strokeLinecap="round" />
+                  </svg>
+                  <span className="hidden sm:inline">Share chapter</span>
+                </>
+              )}
             </button>
           )}
           {data && (
@@ -312,7 +330,7 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
       </header>
 
       {/* Main graph viewport */}
-      <main className="relative flex-1 w-full h-full overflow-hidden p-3 bg-[#0A0B0D] aurora">
+      <main className="relative flex-1 min-h-0 w-full overflow-hidden p-2 sm:p-3 bg-[#0A0B0D] aurora flex flex-col">
         {notFoundError && (
           <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0A0B0D]/90 text-slate-300 px-4 text-center">
             <p className="text-lg font-bold text-white">Series not found</p>
@@ -375,21 +393,21 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
 
         {data && (
           <>
-            <GraphCanvas
-              data={data}
-              onNodeClick={(id) => {
-                setSelectedNodeId(id);
-                setFocusNodeId(id);
-              }}
-              selectedNodeId={selectedNodeId}
-              focusNodeId={focusNodeId}
-              panelOpen={selectedNode !== null}
-            />
+            <div className="relative flex-1 min-h-0 flex flex-col sm:block">
+              <div className="relative flex-1 min-h-0 sm:h-full">
+                <GraphCanvas
+                  data={data}
+                  onNodeClick={(id) => {
+                    setSelectedNodeId(id);
+                    setFocusNodeId(id);
+                  }}
+                  selectedNodeId={selectedNodeId}
+                  focusNodeId={focusNodeId}
+                  panelOpen={selectedNode !== null}
+                />
 
-            {/* Legends: faction colours, debut-unknown marker, relation categories.
-                Satu kolom kiri-atas supaya tidak bertabrakan dengan panel kanan;
-                di mobile rail faksi bisa digeser horizontal. */}
-            <div className="absolute top-3 left-3 sm:top-6 sm:left-6 z-20 flex flex-col items-start gap-1.5 max-w-[calc(100%-1.5rem)] sm:max-w-[min(65%,44rem)] pointer-events-none">
+            {/* Legends (desktop only; hidden on mobile to give the graph room). */}
+            <div className="hidden sm:flex absolute top-6 left-6 z-20 flex-col items-start gap-1.5 max-w-[min(65%,44rem)] pointer-events-none">
               {data.factions.length > 0 && (
                 <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 bg-[#0d1322]/90 backdrop-blur-xl px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl sm:rounded-full ring-1 ring-white/10 shadow-lg shadow-black/30 overflow-x-auto no-scrollbar max-w-full">
                   <span className="text-[9px] sm:text-[10px] uppercase tracking-wider font-bold text-slate-400 shrink-0">
@@ -436,7 +454,12 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
               </div>
             </div>
 
-            {/* Floating profile & unlocked relations panel */}
+            <p className="hidden sm:block pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#0d1322]/80 px-3 py-1.5 text-[10px] text-slate-500 ring-1 ring-white/5">
+              Drag to pan · Scroll to zoom · Click a character · Use ← → for chapters
+            </p>
+              </div>
+
+            {/* Floating profile & unlocked relations panel (docked below graph on mobile) */}
             <FloatingPanel
               node={selectedNode}
               chapter={chapter}
@@ -446,10 +469,7 @@ export default function MediaGraphPage({ params, searchParams }: MediaPageProps)
               onClose={() => setSelectedNodeId(null)}
               onFocusNode={handleFocusRelated}
             />
-
-            <p className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#0d1322]/80 px-3 py-1.5 text-[10px] text-slate-500 ring-1 ring-white/5">
-              Drag to pan · Scroll to zoom · Click a character · Use ← → for chapters
-            </p>
+            </div>
           </>
         )}
       </main>

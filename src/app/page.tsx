@@ -199,7 +199,7 @@ function FilterDropdown({
 }: {
   value: string;
   onChange: (v: string) => void;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; shortLabel?: string }[];
   icon: React.ComponentType<{ className?: string }>;
   ariaLabel: string;
   activeClass: string;
@@ -211,7 +211,8 @@ function FilterDropdown({
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const isActive = value !== options[0]?.value;
-  const selectedLabel = options.find((o) => o.value === value)?.label ?? "";
+  const selectedOption = options.find((o) => o.value === value);
+  const selectedLabel = selectedOption?.label ?? "";
 
   const close = useCallback(() => setOpen(false), []);
 
@@ -240,21 +241,28 @@ function FilterDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-label={ariaLabel}
         aria-expanded={open}
-        className={`flex items-center gap-2 h-10 pl-3 pr-9 rounded-xl text-sm font-medium focus:outline-none transition cursor-pointer select-none ${
+        className={`flex items-center gap-1.5 sm:gap-2 h-9 sm:h-10 pl-2.5 sm:pl-3 pr-7 sm:pr-9 rounded-lg sm:rounded-xl text-xs sm:text-sm font-medium focus:outline-none transition cursor-pointer select-none ${
           isActive ? activeClass : inactiveClass
         } ${open ? "ring-2 ring-indigo-500/50" : ""}`}
       >
-        <Icon className={`w-4 h-4 shrink-0 transition-colors ${isActive ? iconActiveClass : iconInactiveClass}`} />
-        <span className="whitespace-nowrap">{selectedLabel}</span>
+        <Icon className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 transition-colors ${isActive ? iconActiveClass : iconInactiveClass}`} />
+        <span className="whitespace-nowrap">
+          <span className={selectedOption?.shortLabel ? "sm:hidden" : ""}>
+            {selectedOption?.shortLabel ?? selectedLabel}
+          </span>
+          {selectedOption?.shortLabel && (
+            <span className="hidden sm:inline">{selectedLabel}</span>
+          )}
+        </span>
         <ChevronDownIcon
-          className={`w-4 h-4 absolute right-2.5 pointer-events-none transition-transform ${
+          className={`w-3.5 h-3.5 sm:w-4 sm:h-4 absolute right-2 sm:right-2.5 pointer-events-none transition-transform ${
             open ? "rotate-180" : ""
           } ${chevronClass ?? (isActive ? iconActiveClass : "text-slate-400")}`}
         />
       </button>
 
       {open && (
-        <div className="absolute z-[60] mt-1.5 left-0 min-w-[170px] w-max rounded-xl border border-white/10 bg-[#0f172a] shadow-2xl shadow-black/80 p-1.5 backdrop-blur-xl">
+        <div className="absolute z-[60] mt-1.5 left-0 min-w-[150px] sm:min-w-[170px] w-max rounded-xl border border-white/10 bg-[#0f172a] shadow-2xl shadow-black/80 p-1.5 backdrop-blur-xl">
           {options.map((opt) => (
             <button
               key={opt.value}
@@ -617,10 +625,10 @@ export default function HomePage() {
         </div>
 
         {/* Carousel content */}
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12">
-          <div className="flex items-center justify-between gap-4 mb-7">
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-12">
+          <div className="flex items-center justify-between gap-4 mb-3.5 sm:mb-7">
             <div className="flex items-center gap-3.5">
-              <span className="px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-500/15 text-[#a5b4fc] ring-1 ring-indigo-500/30">
+              <span className="px-2.5 sm:px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-bold uppercase tracking-wider bg-indigo-500/15 text-[#a5b4fc] ring-1 ring-indigo-500/30">
                 Featured Today
               </span>
               <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight hidden sm:block">
@@ -651,11 +659,11 @@ export default function HomePage() {
 
           {/* Horizontal scroll rail */}
           {loading ? (
-            <div className="flex gap-4 overflow-hidden py-2">
+            <div className="flex gap-2.5 sm:gap-4 overflow-hidden py-1.5 sm:py-2 px-[calc(50%_-_85px)] sm:px-0.5">
               {Array.from({ length: 4 }).map((_, i) => (
                 <div
                   key={i}
-                  className="w-64 sm:w-72 h-96 rounded-2xl bg-white/[0.03] ring-1 ring-white/5 animate-pulse shrink-0"
+                  className="w-[170px] sm:w-64 md:w-72 aspect-[2/3] sm:aspect-auto sm:h-96 rounded-2xl bg-white/[0.03] ring-1 ring-white/5 animate-pulse shrink-0"
                 />
               ))}
             </div>
@@ -667,7 +675,7 @@ export default function HomePage() {
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              className={`flex items-stretch gap-3 sm:gap-4 overflow-x-auto no-scrollbar overscroll-x-contain py-2 px-[7vw] sm:px-0.5 select-none touch-pan-x ${
+              className={`flex items-stretch gap-2.5 sm:gap-4 overflow-x-auto no-scrollbar overscroll-x-contain py-1.5 sm:py-2 px-[calc(50%_-_85px)] sm:px-0.5 select-none touch-pan-x ${
                 isDragging ? "cursor-grabbing scroll-auto" : "cursor-grab scroll-smooth"
               }`}
               style={{ scrollSnapType: isDragging ? "none" : "x mandatory" }}
@@ -690,10 +698,10 @@ export default function HomePage() {
                     }}
                     draggable={false}
                     style={{ scrollSnapAlign: "center" }}
-                    className="w-[86vw] max-w-[20rem] sm:w-64 md:w-72 shrink-0 flex flex-col rounded-2xl overflow-hidden bg-[#111827] ring-1 ring-white/5 hover:ring-indigo-500/60 hover:-translate-y-1 transition-all duration-300 shadow-lg shadow-black/40 hover:shadow-2xl hover:shadow-black/60 group cursor-pointer"
+                    className="w-[170px] sm:w-64 md:w-72 shrink-0 flex flex-col rounded-2xl overflow-hidden bg-[#111827] ring-1 ring-white/5 hover:ring-indigo-500/60 hover:-translate-y-1 transition-all duration-300 shadow-lg shadow-black/40 hover:shadow-2xl hover:shadow-black/60 group cursor-pointer"
                   >
                     {/* Cover art */}
-                    <div className="relative w-full h-80 sm:h-96 bg-[#161f30] overflow-hidden">
+                    <div className="relative w-full aspect-[2/3] sm:aspect-auto sm:h-96 bg-[#161f30] overflow-hidden">
                       {item.coverImage ? (
                         <Image
                           src={item.coverImage}
@@ -719,11 +727,11 @@ export default function HomePage() {
 
                       {/* Top badges */}
                       <div className="absolute top-3 left-3 flex items-center gap-1.5 z-10">
-                        <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wide bg-[#0A0B0D]/85 text-[#7dd3fc] ring-1 ring-white/10 backdrop-blur-md">
+                        <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md sm:rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-wide bg-[#0A0B0D]/85 text-[#7dd3fc] ring-1 ring-white/10 backdrop-blur-md">
                           {item.type}
                         </span>
                         {meta?.badge && (
-                          <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wide bg-[#161f30]/85 text-[#c7d2fe] ring-1 ring-white/10 backdrop-blur-md">
+                          <span className="hidden sm:inline px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wide bg-[#161f30]/85 text-[#c7d2fe] ring-1 ring-white/10 backdrop-blur-md">
                             {meta.badge}
                           </span>
                         )}
@@ -731,7 +739,7 @@ export default function HomePage() {
 
                       {meta?.rating && (
                         <div className="absolute top-3 right-3 z-10">
-                          <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#0A0B0D]/85 text-[#fcd34d] ring-1 ring-white/10 backdrop-blur-md flex items-center gap-1">
+                          <span className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md sm:rounded-lg text-[10px] sm:text-[11px] font-bold bg-[#0A0B0D]/85 text-[#fcd34d] ring-1 ring-white/10 backdrop-blur-md flex items-center gap-1">
                             <StarIcon className="w-3 h-3" />
                             {meta.rating}
                           </span>
@@ -739,8 +747,8 @@ export default function HomePage() {
                       )}
 
                       {/* Info bar over the scrim */}
-                      <div className="absolute bottom-0 inset-x-0 p-4 space-y-1.5 z-10">
-                        <div className="flex flex-wrap items-center gap-1">
+                      <div className="absolute bottom-0 inset-x-0 p-3 sm:p-4 space-y-1 sm:space-y-1.5 z-10">
+                        <div className="hidden sm:flex flex-wrap items-center gap-1">
                           {meta?.genres?.slice(0, 2).map((g) => (
                             <span
                               key={g}
@@ -750,16 +758,18 @@ export default function HomePage() {
                             </span>
                           ))}
                         </div>
-                        <h3 className="text-sm font-bold text-white group-hover:text-[#a5b4fc] transition-colors truncate">
+                        <h3 className="text-[13px] sm:text-sm font-bold text-white group-hover:text-[#a5b4fc] transition-colors truncate">
                           {item.title}
                         </h3>
-                        <div className="flex items-center justify-between text-xs pt-0.5">
-                          <span className="text-slate-400 font-mono text-[11px]">
-                            {item.totalChapters} Chapters
+                        <div className="flex items-center justify-between gap-1 text-[10px] sm:text-xs pt-0.5">
+                          <span className="text-slate-400 font-mono text-[10px] sm:text-[11px]">
+                            <span className="sm:hidden">{item.totalChapters} Ch.</span>
+                            <span className="hidden sm:inline">{item.totalChapters} Chapters</span>
                           </span>
-                          <span className="text-[#a5b4fc] font-bold text-[11px] group-hover:translate-x-1 transition-transform inline-flex items-center gap-1">
-                            <span>Explore Map</span>
-                            <ArrowIcon className="w-3.5 h-3.5" />
+                          <span className="text-[#a5b4fc] font-bold text-[10px] sm:text-[11px] group-hover:translate-x-1 transition-transform inline-flex items-center gap-0.5 sm:gap-1">
+                            <span className="sm:hidden">Explore</span>
+                            <span className="hidden sm:inline">Explore Map</span>
+                            <ArrowIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                           </span>
                         </div>
                       </div>
@@ -775,26 +785,29 @@ export default function HomePage() {
       {/* ── 2. Catalog with search & filter tabs ── */}
       <section
         id="catalog"
-        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14 flex-1 w-full"
+        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-14 flex-1 w-full"
       >
-        <div className="relative z-30 flex flex-col gap-6 mb-8">
+        <div className="relative z-30 flex flex-col gap-4 sm:gap-6 mb-5 sm:mb-8">
           {/* Header Title with stats */}
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2 mb-1.5">
+          <div className="flex items-start sm:items-end justify-between gap-3 sm:gap-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 mb-1 sm:mb-1.5">
                 <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
-                <span className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-indigo-400">
                   Exploration Hub
                 </span>
+                <span className="sm:hidden text-[11px] font-mono text-slate-500">
+                  · {totalFiltered} series
+                </span>
               </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+              <h2 className="text-[22px] leading-tight sm:text-3xl font-extrabold text-white tracking-tight">
                 Manga &amp; Manhwa Catalog
               </h2>
-              <p className="text-sm text-slate-400 mt-1">
+              <p className="hidden sm:block text-sm text-slate-400 mt-1">
                 Jelajahi alur karakter bab demi bab dengan visualisasi graf bebas spoiler
               </p>
             </div>
-            <div className="flex items-center gap-2 self-start sm:self-end">
+            <div className="hidden sm:flex items-center gap-2 self-end">
               <span className="px-3 py-1 rounded-full text-xs font-mono font-semibold bg-white/5 border border-white/10 text-slate-300">
                 {mediaList.length < totalFiltered
                   ? `${mediaList.length} of ${totalFiltered} series`
@@ -806,17 +819,17 @@ export default function HomePage() {
           {/* Broadened, Prominent Search Bar with Clear Outline */}
           <div ref={searchContainerRef} className="relative w-full">
             <div
-              className={`relative flex items-center w-full h-12 sm:h-14 px-4 rounded-2xl bg-[#0f172a]/95 backdrop-blur-xl border-2 transition-all duration-200 shadow-xl ${
+              className={`relative flex items-center w-full h-11 sm:h-14 px-3.5 sm:px-4 rounded-xl sm:rounded-2xl bg-[#0f172a]/95 backdrop-blur-xl border-2 transition-all duration-200 shadow-xl ${
                 isSearchOpen || isSearchFocused
                   ? "border-indigo-400 ring-4 ring-indigo-500/25 shadow-indigo-950/50"
                   : "border-indigo-500/40 hover:border-indigo-400/80 ring-1 ring-white/10 shadow-black/40"
               }`}
             >
-              <SearchIcon className="w-5 h-5 text-indigo-400 shrink-0 mr-3 pointer-events-none" />
+              <SearchIcon className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-400 shrink-0 mr-2.5 sm:mr-3 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
-                placeholder="Search titles, genres, or alternative names… (Press / or ⌘K)"
+                placeholder="Search titles, genres…"
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
@@ -827,7 +840,7 @@ export default function HomePage() {
                   setIsSearchOpen(true);
                 }}
                 onBlur={() => setIsSearchFocused(false)}
-                className="w-full bg-transparent text-sm sm:text-base text-white placeholder-slate-400 focus:outline-none font-medium"
+                className="w-full bg-transparent text-sm sm:text-base text-white placeholder-slate-400 focus:outline-none font-medium min-w-0"
               />
 
               {/* Clear search button */}
@@ -857,12 +870,12 @@ export default function HomePage() {
 
             {/* Dropdown Suggestions / Live Autocomplete */}
             {isSearchOpen && (
-              <div className="absolute top-full left-0 right-0 mt-2 p-3 bg-[#0d1424]/98 backdrop-blur-2xl rounded-2xl border-2 border-indigo-500/30 ring-1 ring-white/10 shadow-2xl shadow-black/80 z-50 animate-fade-in divide-y divide-white/10 max-h-96 overflow-y-auto">
+              <div className="absolute top-full left-0 right-0 mt-2 p-2 sm:p-3 bg-[#0d1424]/98 backdrop-blur-2xl rounded-2xl border-2 border-indigo-500/30 ring-1 ring-white/10 shadow-2xl shadow-black/80 z-50 animate-fade-in divide-y divide-white/10 max-h-[70dvh] sm:max-h-96 overflow-y-auto">
                 {search.trim() ? (
                   <div>
                     <div className="px-3 py-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       <span>Hasil Pencarian Judul &amp; Genre ({visibleSuggestions.length})</span>
-                      <span className="text-indigo-400 font-mono font-normal">Esc untuk menutup</span>
+                      <span className="hidden sm:inline text-indigo-400 font-mono font-normal">Esc untuk menutup</span>
                     </div>
                     {visibleSuggestions.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-400">
@@ -890,9 +903,9 @@ export default function HomePage() {
                               key={m.id}
                               href={`/media/${m.id}`}
                               onClick={() => setIsSearchOpen(false)}
-                              className="w-full px-3 py-2.5 flex items-center gap-3.5 hover:bg-indigo-500/10 rounded-xl transition-colors group cursor-pointer"
+                              className="w-full px-2.5 sm:px-3 py-2 sm:py-2.5 flex items-center gap-3 sm:gap-3.5 hover:bg-indigo-500/10 rounded-xl transition-colors group cursor-pointer"
                             >
-                              <div className="relative w-10 h-14 rounded-lg overflow-hidden ring-1 ring-white/10 bg-[#161f30] shrink-0">
+                              <div className="relative w-9 h-12 sm:w-10 sm:h-14 rounded-lg overflow-hidden ring-1 ring-white/10 bg-[#161f30] shrink-0">
                                 <Image
                                   src={m.coverImage}
                                   alt={m.title}
@@ -919,7 +932,7 @@ export default function HomePage() {
                                   </p>
                                 )}
                               </div>
-                              <span className="text-xs font-semibold text-indigo-400 group-hover:translate-x-1 transition-transform shrink-0 flex items-center gap-1">
+                              <span className="hidden sm:flex text-xs font-semibold text-indigo-400 group-hover:translate-x-1 transition-transform shrink-0 items-center gap-1">
                                 Open Map →
                               </span>
                             </Link>
@@ -996,8 +1009,8 @@ export default function HomePage() {
           </div>
 
           {/* Filter Bar */}
-          <div className="relative z-30 flex flex-wrap items-center justify-between gap-3 p-2.5 sm:p-3 rounded-2xl bg-white/[0.02] ring-1 ring-white/10 backdrop-blur-sm">
-            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <div className="relative z-30 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 p-1.5 sm:p-3 rounded-xl sm:rounded-2xl bg-white/[0.02] ring-1 ring-white/10 backdrop-blur-sm">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-3">
               {/* Type filter dropdown */}
               <FilterDropdown
                 value={selectedType}
@@ -1005,7 +1018,7 @@ export default function HomePage() {
                 ariaLabel="Filter Type"
                 icon={LayersIcon}
                 options={[
-                  { value: "ALL", label: "All Types" },
+                  { value: "ALL", label: "All Types", shortLabel: "Types" },
                   { value: "MANHWA", label: "Manhwa" },
                   { value: "MANGA", label: "Manga" },
                 ]}
@@ -1022,7 +1035,7 @@ export default function HomePage() {
                 ariaLabel="Filter Status"
                 icon={PulseIcon}
                 options={[
-                  { value: "ALL", label: "All Status" },
+                  { value: "ALL", label: "All Status", shortLabel: "Status" },
                   { value: "RELEASING", label: "Releasing" },
                   { value: "FINISHED", label: "Finished" },
                 ]}
@@ -1039,9 +1052,9 @@ export default function HomePage() {
                 ariaLabel="Filter Content Rating"
                 icon={ShieldIcon}
                 options={[
-                  { value: "SAFE", label: "Safe Content" },
-                  { value: "SUGGESTIVE_18", label: "Suggestive / 18+" },
-                  { value: "ALL", label: "All Content" },
+                  { value: "SAFE", label: "Safe Content", shortLabel: "Safe" },
+                  { value: "SUGGESTIVE_18", label: "Suggestive / 18+", shortLabel: "18+" },
+                  { value: "ALL", label: "All Content", shortLabel: "All" },
                 ]}
                 activeClass={
                   selectedRating === "SUGGESTIVE_18"
@@ -1081,7 +1094,7 @@ export default function HomePage() {
                   setSelectedRating("SAFE");
                   setSearch("");
                 }}
-                className="text-xs text-indigo-400 hover:text-indigo-300 font-medium px-2.5 py-1.5 rounded-lg transition hover:bg-white/5 cursor-pointer ml-auto flex items-center gap-1.5"
+                className="text-[11px] sm:text-xs text-indigo-400 hover:text-indigo-300 font-medium px-2 sm:px-2.5 py-1.5 rounded-lg transition hover:bg-white/5 cursor-pointer ml-auto flex items-center gap-1 sm:gap-1.5 shrink-0"
               >
                 <RotateCcwIcon className="w-3 h-3" />
                 Reset Filters
@@ -1092,11 +1105,11 @@ export default function HomePage() {
 
         {/* Catalog grid */}
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-5 lg:gap-6">
             {Array.from({ length: 8 }).map((_, i) => (
               <div
                 key={i}
-                className="rounded-2xl bg-white/[0.03] ring-1 ring-white/5 h-80 animate-pulse"
+                className="rounded-xl sm:rounded-2xl bg-white/[0.03] ring-1 ring-white/5 aspect-[2/3] sm:aspect-auto sm:h-80 animate-pulse"
               />
             ))}
           </div>
@@ -1119,7 +1132,7 @@ export default function HomePage() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5 sm:gap-6">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-5 lg:gap-6">
               {mediaList.map((m) => {
                 const meta = MEDIA_META[m.title];
                 const ratingChip =
@@ -1135,7 +1148,7 @@ export default function HomePage() {
                   <Link
                     key={m.id}
                     href={`/media/${m.id}`}
-                    className="group rounded-[14px] overflow-hidden bg-[#121417] ring-1 ring-[#262B31] hover:bg-[#171A1E] hover:ring-[#343B43] hover:-translate-y-1 transition-all duration-300 flex flex-col cursor-pointer"
+                    className="group rounded-xl sm:rounded-[14px] overflow-hidden bg-[#121417] ring-1 ring-[#262B31] hover:bg-[#171A1E] hover:ring-[#343B43] hover:-translate-y-1 transition-all duration-300 flex flex-col cursor-pointer"
                   >
                     {/* Cover image */}
                     <div className="relative w-full aspect-[2/3] bg-[#171A1E] overflow-hidden">
@@ -1153,26 +1166,26 @@ export default function HomePage() {
                         </div>
                       )}
                       <span
-                        className={`absolute top-2 left-2 rounded-full px-2 py-[3px] text-[11px] font-semibold uppercase tracking-[0.6px] ${ratingChip.cls}`}
+                        className={`${ratingChip.label === "Safe" ? "hidden sm:inline-block" : "inline-block"} absolute top-1.5 left-1.5 sm:top-2 sm:left-2 rounded-full px-1.5 sm:px-2 py-[2px] sm:py-[3px] text-[9px] sm:text-[11px] font-semibold uppercase tracking-[0.5px] sm:tracking-[0.6px] backdrop-blur-md ${ratingChip.cls}`}
                       >
                         {ratingChip.label}
                       </span>
-                      <span className="absolute top-2 right-2 rounded bg-[rgba(10,11,13,.72)] border border-[#343B43] backdrop-blur-md px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.6px] text-[#F2F4F6]">
+                      <span className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 rounded bg-[rgba(10,11,13,.72)] border border-[#343B43] backdrop-blur-md px-1.5 py-0.5 text-[9px] sm:text-[10px] font-semibold tracking-[0.5px] sm:tracking-[0.6px] text-[#F2F4F6]">
                         {m.type}
                       </span>
                     </div>
 
                     {/* Info — follows preview .media-card body */}
-                    <div className="p-3 flex-1 grid content-start gap-1.5">
-                      <h3 className="text-[15.5px] font-semibold leading-[1.35] tracking-[-0.1px] text-[#F2F4F6] line-clamp-2" title={m.title}>
+                    <div className="p-2.5 sm:p-3 flex-1 grid content-start gap-1 sm:gap-1.5">
+                      <h3 className="text-[13px] sm:text-[15.5px] font-semibold leading-snug sm:leading-[1.35] tracking-[-0.1px] text-[#F2F4F6] line-clamp-2" title={m.title}>
                         {m.title}
                       </h3>
-                      <div className="flex items-center justify-between gap-2 text-xs text-[#8B949E]">
+                      <div className="flex items-center justify-between gap-2 text-[10.5px] sm:text-xs text-[#8B949E]">
                         <span className="font-mono tabular-nums">Ch. {m.totalChapters}</span>
                         <span>{m.countryOfOrigin || "—"}</span>
                       </div>
                       {genresText && (
-                        <div className="text-[11.5px] text-[#626B75] whitespace-nowrap overflow-hidden text-ellipsis">
+                        <div className="text-[10px] sm:text-[11.5px] text-[#626B75] whitespace-nowrap overflow-hidden text-ellipsis">
                           {genresText}
                         </div>
                       )}
@@ -1184,7 +1197,7 @@ export default function HomePage() {
 
             {/* Load More Button */}
             {totalFiltered > mediaList.length && (
-              <div className="mt-12 flex flex-col items-center justify-center gap-3">
+              <div className="mt-8 sm:mt-12 flex flex-col items-center justify-center gap-3">
                 <p className="text-xs text-slate-400 font-medium">
                   Showing <span className="text-white font-bold tabular-nums">{mediaList.length}</span> of{" "}
                   <span className="text-white font-bold tabular-nums">{totalFiltered}</span> series
@@ -1193,7 +1206,7 @@ export default function HomePage() {
                   type="button"
                   onClick={handleLoadMore}
                   disabled={loadingMore}
-                  className="px-6 py-3 rounded-xl bg-[#E8B23A] hover:bg-[#F3C55F] active:bg-[#C4932A] disabled:opacity-60 text-[#17130A] text-sm font-semibold transition-colors cursor-pointer flex items-center gap-2"
+                  className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#E8B23A] hover:bg-[#F3C55F] active:bg-[#C4932A] disabled:opacity-60 text-[#17130A] text-sm font-semibold transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
                   <span>{loadingMore ? "Loading…" : "Show More"}</span>
                 </button>

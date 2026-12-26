@@ -147,51 +147,41 @@ export default function GraphCanvas({
     if (!target || target.length === 0) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const mobile = window.matchMedia("(max-width: 639px)").matches;
-    const container = cy.container();
-    const width = container?.clientWidth ?? 0;
-    const height = container?.clientHeight ?? 0;
-    const zoom = 1.3;
 
-    if (mobile && width > 0 && height > 0) {
-      // The mobile character sheet covers the bottom part of the graph.
-      // Anchor the focused node in the uncovered upper area instead of
-      // centering it behind the sheet. Cytoscape: rendered = pos * zoom + pan.
-      const position = target.position();
-      const pan = {
-        x: width / 2 - position.x * zoom,
-        y: height * 0.27 - position.y * zoom,
-      };
+    target.addClass("highlighted");
+    // Wait a frame so the docked mobile panel has resized the canvas before
+    // computing the center/zoom (otherwise the node lands behind the sheet).
+    let raf = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    raf = requestAnimationFrame(() => {
+      if (cyRef.current !== cy || cy.destroyed()) return;
+      cy.resize();
+      const container = cy.container();
+      const smallViewport =
+        (container?.clientWidth ?? 0) < 420 || (container?.clientHeight ?? 0) < 520;
+      const zoom = smallViewport ? 0.95 : 1.3;
+
       if (reducedMotion) {
         cy.zoom(zoom);
-        cy.pan(pan);
+        cy.center(target);
       } else {
         cy.animate({
-          pan,
+          center: { eles: target },
           zoom,
           duration: 500,
           easing: "ease-out-cubic",
         });
       }
-    } else if (reducedMotion) {
-      cy.center(target);
-      cy.zoom(zoom);
-    } else {
-      cy.animate({
-        center: { eles: target },
-        zoom,
-        duration: 500,
-        easing: "ease-out-cubic",
-      });
-    }
-
-    target.addClass("highlighted");
-    const timer = setTimeout(() => {
-      if (cyRef.current === cy && !cy.destroyed()) {
-        target.removeClass("highlighted");
-      }
-    }, 1500);
-    return () => clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (cyRef.current === cy && !cy.destroyed()) {
+          target.removeClass("highlighted");
+        }
+      }, 1500);
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (timer) clearTimeout(timer);
+    };
   }, [focusNodeId, panelOpen]);
 
   // Highlight selected node. Runs before the init effect on mount/data
@@ -559,7 +549,7 @@ export default function GraphCanvas({
             selector: "edge",
             style: {
               width: 1.8,
-              opacity: 0.08,
+              opacity: 0.22,
               "line-color": "data(color)",
               "curve-style": "unbundled-bezier",
               // Match the exact node-center quadratic bezier math in edgeBend(),
@@ -577,7 +567,7 @@ export default function GraphCanvas({
             style: {
               "line-style": "dashed",
               "line-dash-pattern": [6, 4],
-              opacity: 0.1,
+              opacity: 0.16,
             },
           },
           {
@@ -695,7 +685,7 @@ export default function GraphCanvas({
   };
 
   return (
-    <div className="relative w-full h-full min-h-[320px] sm:min-h-[550px] overflow-hidden rounded-2xl border border-[#1e293b] bg-[#090d16] shadow-2xl">
+    <div className="relative w-full h-full min-h-[220px] sm:min-h-[550px] overflow-hidden rounded-2xl border border-[#1e293b] bg-[#090d16] shadow-2xl">
       {/* Cytoscape DOM container */}
       <div
         ref={containerRef}
@@ -711,7 +701,7 @@ export default function GraphCanvas({
       )}
 
       {/* Floating Canvas Controls */}
-      <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1.5 bg-[#111827]/90 backdrop-blur-md p-1.5 rounded-xl border border-[#1e293b] shadow-xl">
+      <div className="absolute top-2 right-2 sm:top-auto sm:right-auto sm:bottom-4 sm:left-4 z-20 flex items-center gap-1.5 bg-[#111827]/90 backdrop-blur-md p-1.5 rounded-xl border border-[#1e293b] shadow-xl">
         <button
           onClick={handleZoomIn}
           title="Zoom In"

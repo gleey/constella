@@ -1,17 +1,20 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 export default function Footer() {
   const currentYear = new Date().getFullYear();
+  const pathname = usePathname();
+  const isMediaPage = pathname?.startsWith("/media/") ?? false;
 
   return (
-    <footer className="w-full border-t border-white/5 bg-[#080c14] text-slate-400 text-xs mt-auto">
+    <footer className={`${isMediaPage ? "hidden sm:block" : ""} w-full border-t border-white/5 bg-[#080c14] text-slate-400 text-xs mt-auto`}>
       {/* Main footer grid */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-14">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8 lg:gap-10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 lg:py-14">
+        <div className="grid grid-cols-2 gap-x-5 gap-y-7 md:grid-cols-4 md:gap-8 lg:gap-10">
           {/* Brand info */}
-          <div className="space-y-3.5 md:col-span-1">
+          <div className="col-span-2 space-y-3.5 md:col-span-1">
             <Link href="/" className="inline-flex items-center gap-2.5">
               <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#6366f1] to-[#8b5cf6] text-white flex items-center justify-center text-xs font-black shadow-md shadow-indigo-950/40 ring-1 ring-white/10">
                 C
@@ -105,7 +108,7 @@ export default function Footer() {
           </div>
 
           {/* Sources & Licensing Attribution */}
-          <div className="space-y-3">
+          <div className="col-span-2 space-y-3 md:col-span-1">
             <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-200">
               Data Attribution
             </h4>
