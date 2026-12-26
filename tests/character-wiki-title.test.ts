@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { isPlausibleCharacterPageTitle } from "../src/lib/fandom";
+import { isPlausibleCharacterPageTitle, extractCharactersFromWikitext } from "../src/lib/fandom";
 
 assert.equal(isPlausibleCharacterPageTitle("Aaron", "Aaron"), true);
 assert.equal(isPlausibleCharacterPageTitle("Lancelot", "Lance"), true);
@@ -13,5 +13,10 @@ assert.equal(isPlausibleCharacterPageTitle("So Not My Type", "Theodore"), false)
 assert.equal(isPlausibleCharacterPageTitle("Manager Kim", "Credos"), false);
 assert.equal(isPlausibleCharacterPageTitle("Manager Kim", "Kim Jang-Cheol (김장철)"), false);
 assert.equal(isPlausibleCharacterPageTitle("Credos", "Lord Credos"), true);
+
+const listed = extractCharactersFromWikitext(
+  "== Characters ==\n* <big>Summary</big>\n* <big>Cheol Kim</big>\n* [[Real Name]]\n"
+);
+assert.deepEqual(listed.map((c) => c.name), ["Cheol Kim", "Real Name"]);
 
 console.log("character wiki title tests passed");

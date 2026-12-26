@@ -2333,7 +2333,7 @@ export function extractCharactersFromWikitext(
 
   function add(name: string, img = "") {
     if (!name) return;
-    const clean = name.replace(/['\[\]]/g, "").trim();
+    const clean = name.replace(/<[^>]*>/g, "").replace(/['\[\]]/g, "").trim();
     if (!clean || clean.length < 2 || clean.length > 60) return;
     const lower = clean.toLowerCase();
     const skip = [
