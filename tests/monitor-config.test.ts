@@ -8,6 +8,9 @@ const empty = {
   fallbackBaseUrl: "",
   fallbackModel: "",
   fallbackApiKey: "",
+  fallback2BaseUrl: "",
+  fallback2Model: "",
+  fallback2ApiKey: "",
 };
 
 const parsed = parseMonitorEnv([
@@ -18,6 +21,9 @@ const parsed = parseMonitorEnv([
   "MONITOR_LLM_FALLBACK_BASE_URL=https://fallback.example.com/v1",
   "MONITOR_LLM_FALLBACK_API_KEY=sk-fallback-5678",
   "MONITOR_LLM_FALLBACK_MODEL=model-y",
+  "MONITOR_LLM_FALLBACK2_BASE_URL=https://fallback2.example.com/v1",
+  "MONITOR_LLM_FALLBACK2_API_KEY=sk-fallback2-9012",
+  "MONITOR_LLM_FALLBACK2_MODEL=model-z",
   "",
 ].join("\r\n"));
 assert.deepEqual(parsed, {
@@ -27,6 +33,9 @@ assert.deepEqual(parsed, {
   fallbackBaseUrl: "https://fallback.example.com/v1",
   fallbackApiKey: "sk-fallback-5678",
   fallbackModel: "model-y",
+  fallback2BaseUrl: "https://fallback2.example.com/v1",
+  fallback2ApiKey: "sk-fallback2-9012",
+  fallback2Model: "model-z",
 });
 
 const text = formatMonitorEnv({
@@ -36,6 +45,9 @@ const text = formatMonitorEnv({
   fallbackBaseUrl: "https://fallback.example.com/v1",
   fallbackModel: "model-y",
   fallbackApiKey: "sk-def",
+  fallback2BaseUrl: "https://fallback2.example.com/v1",
+  fallback2Model: "model-z",
+  fallback2ApiKey: "sk-ghi",
 });
 assert.deepEqual(parseMonitorEnv(text), {
   baseUrl: "https://api.example.com/v1",
@@ -44,6 +56,9 @@ assert.deepEqual(parseMonitorEnv(text), {
   fallbackBaseUrl: "https://fallback.example.com/v1",
   fallbackModel: "model-y",
   fallbackApiKey: "sk-def",
+  fallback2BaseUrl: "https://fallback2.example.com/v1",
+  fallback2Model: "model-z",
+  fallback2ApiKey: "sk-ghi",
 });
 
 assert.deepEqual(parseMonitorEnv(""), empty);

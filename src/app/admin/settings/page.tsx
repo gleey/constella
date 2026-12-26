@@ -35,6 +35,10 @@ interface MonitorRow {
   fallbackModel: string;
   fallbackApiKeySet: boolean;
   fallbackApiKeyMasked: string | null;
+  fallback2BaseUrl: string;
+  fallback2Model: string;
+  fallback2ApiKeySet: boolean;
+  fallback2ApiKeyMasked: string | null;
 }
 
 const DEFAULT_EXTRACTION: ExtractionRow = {
@@ -44,6 +48,7 @@ const DEFAULT_EXTRACTION: ExtractionRow = {
 const EMPTY_MONITOR: MonitorRow = {
   baseUrl: "", model: "", apiKeySet: false, apiKeyMasked: null,
   fallbackBaseUrl: "", fallbackModel: "", fallbackApiKeySet: false, fallbackApiKeyMasked: null,
+  fallback2BaseUrl: "", fallback2Model: "", fallback2ApiKeySet: false, fallback2ApiKeyMasked: null,
 };
 
 function slugify(label: string): string {
@@ -67,6 +72,8 @@ export default function AiSettingsPage() {
   const [monitorClearKey, setMonitorClearKey] = useState(false);
   const [monitorFallbackKeyInput, setMonitorFallbackKeyInput] = useState("");
   const [monitorFallbackClearKey, setMonitorFallbackClearKey] = useState(false);
+  const [monitorFallback2KeyInput, setMonitorFallback2KeyInput] = useState("");
+  const [monitorFallback2ClearKey, setMonitorFallback2ClearKey] = useState(false);
   const [monitorSaving, setMonitorSaving] = useState(false);
   const [monitorMsg, setMonitorMsg] = useState<string | null>(null);
   const [monitorError, setMonitorError] = useState<string | null>(null);
@@ -133,6 +140,13 @@ export default function AiSettingsPage() {
             : monitorFallbackKeyInput.trim()
               ? monitorFallbackKeyInput.trim()
               : undefined,
+          fallback2BaseUrl: monitor.fallback2BaseUrl,
+          fallback2Model: monitor.fallback2Model,
+          fallback2ApiKey: monitorFallback2ClearKey
+            ? null
+            : monitorFallback2KeyInput.trim()
+              ? monitorFallback2KeyInput.trim()
+              : undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -140,6 +154,7 @@ export default function AiSettingsPage() {
       const {
         baseUrl, model, apiKeySet, apiKeyMasked,
         fallbackBaseUrl, fallbackModel, fallbackApiKeySet, fallbackApiKeyMasked,
+        fallback2BaseUrl, fallback2Model, fallback2ApiKeySet, fallback2ApiKeyMasked,
       } = data as MonitorRow;
       setMonitor({
         baseUrl: baseUrl ?? "",
@@ -150,9 +165,14 @@ export default function AiSettingsPage() {
         fallbackModel: fallbackModel ?? "",
         fallbackApiKeySet: !!fallbackApiKeySet,
         fallbackApiKeyMasked: fallbackApiKeyMasked ?? null,
+        fallback2BaseUrl: fallback2BaseUrl ?? "",
+        fallback2Model: fallback2Model ?? "",
+        fallback2ApiKeySet: !!fallback2ApiKeySet,
+        fallback2ApiKeyMasked: fallback2ApiKeyMasked ?? null,
       });
       setMonitorKeyInput(""); setMonitorClearKey(false);
       setMonitorFallbackKeyInput(""); setMonitorFallbackClearKey(false);
+      setMonitorFallback2KeyInput(""); setMonitorFallback2ClearKey(false);
       setMonitorMsg("LLM Monitor tersimpan. Berlaku pada batch berikutnya.");
     } catch (e) {
       setMonitorError(e instanceof Error ? e.message : String(e));
@@ -354,7 +374,7 @@ export default function AiSettingsPage() {
         <p className="text-xs text-slate-500 leading-relaxed">
           Provider terpisah dari AI extraction. Dipanggil sekali setelah batch selesai untuk menganalisis log + audit;
           tidak mengubah kode/DB. Endpoint harus OpenAI-compatible dan base URL diawali https://.
-          Provider fallback dicoba otomatis bila provider utama gagal (timeout, network, HTTP 4xx/5xx, atau respons kosong).
+          Provider fallback dicoba otomatis secara berurutan bila provider sebelumnya gagal (timeout, network, HTTP 4xx/5xx, respons kosong, iklan, atau terpotong).
           Kosongkan semua Base URL dan Model untuk menonaktifkan. Disimpan di /opt/constella/.env.monitor.
         </p>
         {monitorError && <div className="rounded-lg bg-red-500/10 ring-1 ring-red-500/40 text-red-300 px-3 py-2 text-sm">{monitorError}</div>}
@@ -435,6 +455,46 @@ export default function AiSettingsPage() {
                 <label className="flex items-center gap-2 text-xs text-slate-400 mt-1.5 cursor-pointer">
                   <input type="checkbox" checked={monitorFallbackClearKey} onChange={(e) => setMonitorFallbackClearKey(e.target.checked)} />
                   Kosongkan API key fallback tersimpan
+                </label>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-black/20 ring-1 ring-white/5 p-3 space-y-3">
+            <h3 className="text-sm font-semibold text-white">Fallback 2 (opsional)</h3>
+            <div>
+              <label className={labelCls}>Base URL fallback 2</label>
+              <input
+                className={inputCls}
+                value={monitor.fallback2BaseUrl}
+                onChange={(e) => setMonitor((v) => ({ ...v, fallback2BaseUrl: e.target.value }))}
+                placeholder="https://api.example.com/v1"
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Model fallback 2</label>
+              <input
+                className={inputCls}
+                value={monitor.fallback2Model}
+                onChange={(e) => setMonitor((v) => ({ ...v, fallback2Model: e.target.value }))}
+                placeholder="model-cadangan-2"
+              />
+            </div>
+            <div>
+              <label className={labelCls}>
+                {monitor.fallback2ApiKeyMasked ? `API Key — tersimpan ${monitor.fallback2ApiKeyMasked}` : "API Key — belum terisi"}
+              </label>
+              <input
+                type="password" autoComplete="new-password"
+                className={inputCls}
+                value={monitorFallback2KeyInput}
+                onChange={(e) => { setMonitorFallback2KeyInput(e.target.value); setMonitorFallback2ClearKey(false); }}
+                placeholder={monitor.fallback2ApiKeySet ? "Ketik untuk mengganti; kosong = tetap" : "sk-…"}
+              />
+              {monitor.fallback2ApiKeySet && (
+                <label className="flex items-center gap-2 text-xs text-slate-400 mt-1.5 cursor-pointer">
+                  <input type="checkbox" checked={monitorFallback2ClearKey} onChange={(e) => setMonitorFallback2ClearKey(e.target.checked)} />
+                  Kosongkan API key fallback 2 tersimpan
                 </label>
               )}
             </div>

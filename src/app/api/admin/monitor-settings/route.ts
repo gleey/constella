@@ -1,10 +1,10 @@
 /**
  * GET/PUT /api/admin/monitor-settings
  * Read-only batch monitor LLM config stored in .env.monitor (separate from
- * extraction AI providers). Primary provider plus an optional fallback
- * provider tried when the primary call fails. GET never returns plaintext
- * API keys. PUT: apiKey/fallbackApiKey omitted/"" keeps the stored key,
- * null clears it, non-empty sets it.
+ * extraction AI providers). Primary provider plus up to two optional fallback
+ * providers tried in order when a call fails. GET never returns plaintext
+ * API keys. PUT: apiKey/fallbackApiKey/fallback2ApiKey omitted/"" keeps the
+ * stored key, null clears it, non-empty sets it.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { promises as fs } from "node:fs";
@@ -29,6 +29,9 @@ async function readMonitorConfig(): Promise<MonitorConfig> {
         fallbackBaseUrl: "",
         fallbackModel: "",
         fallbackApiKey: "",
+        fallback2BaseUrl: "",
+        fallback2Model: "",
+        fallback2ApiKey: "",
       };
     }
     throw err;
@@ -45,6 +48,10 @@ function publicView(config: MonitorConfig) {
     fallbackModel: config.fallbackModel,
     fallbackApiKeySet: Boolean(config.fallbackApiKey),
     fallbackApiKeyMasked: maskKey(config.fallbackApiKey || null),
+    fallback2BaseUrl: config.fallback2BaseUrl,
+    fallback2Model: config.fallback2Model,
+    fallback2ApiKeySet: Boolean(config.fallback2ApiKey),
+    fallback2ApiKeyMasked: maskKey(config.fallback2ApiKey || null),
   };
 }
 
@@ -89,10 +96,13 @@ export async function PUT(req: NextRequest) {
   const model = textField(raw.model, existing.model);
   const fallbackBaseUrl = textField(raw.fallbackBaseUrl, existing.fallbackBaseUrl);
   const fallbackModel = textField(raw.fallbackModel, existing.fallbackModel);
+  const fallback2BaseUrl = textField(raw.fallback2BaseUrl, existing.fallback2BaseUrl);
+  const fallback2Model = textField(raw.fallback2Model, existing.fallback2Model);
   const apiKey = updatedKey(raw.apiKey, existing.apiKey);
   const fallbackApiKey = updatedKey(raw.fallbackApiKey, existing.fallbackApiKey);
+  const fallback2ApiKey = updatedKey(raw.fallback2ApiKey, existing.fallback2ApiKey);
 
-  const fields = [baseUrl, model, apiKey, fallbackBaseUrl, fallbackModel, fallbackApiKey];
+  const fields = [baseUrl, model, apiKey, fallbackBaseUrl, fallbackModel, fallbackApiKey, fallback2BaseUrl, fallback2Model, fallback2ApiKey];
   if (fields.some((value) => /[\r\n]/.test(value))) {
     return NextResponse.json({ error: "Nilai tidak boleh mengandung baris baru" }, { status: 422 });
   }
@@ -102,7 +112,10 @@ export async function PUT(req: NextRequest) {
   if (Boolean(fallbackBaseUrl) !== Boolean(fallbackModel)) {
     return NextResponse.json({ error: "Isi Base URL dan Model fallback keduanya, atau kosongkan keduanya" }, { status: 422 });
   }
-  if ((fallbackBaseUrl || fallbackModel) && !(baseUrl || model)) {
+  if (Boolean(fallback2BaseUrl) !== Boolean(fallback2Model)) {
+    return NextResponse.json({ error: "Isi Base URL dan Model fallback 2 keduanya, atau kosongkan keduanya" }, { status: 422 });
+  }
+  if ((fallbackBaseUrl || fallbackModel || fallback2BaseUrl || fallback2Model) && !(baseUrl || model)) {
     return NextResponse.json({ error: "Provider fallback membutuhkan provider utama; kosongkan semuanya untuk menonaktifkan" }, { status: 422 });
   }
   if (baseUrl && !/^https:\/\/\S+$/.test(baseUrl)) {
@@ -110,6 +123,9 @@ export async function PUT(req: NextRequest) {
   }
   if (fallbackBaseUrl && !/^https:\/\/\S+$/.test(fallbackBaseUrl)) {
     return NextResponse.json({ error: "Base URL fallback harus diawali https:// tanpa spasi" }, { status: 422 });
+  }
+  if (fallback2BaseUrl && !/^https:\/\/\S+$/.test(fallback2BaseUrl)) {
+    return NextResponse.json({ error: "Base URL fallback 2 harus diawali https:// tanpa spasi" }, { status: 422 });
   }
 
   const next: MonitorConfig = {
@@ -119,6 +135,9 @@ export async function PUT(req: NextRequest) {
     fallbackBaseUrl,
     fallbackModel,
     fallbackApiKey,
+    fallback2BaseUrl,
+    fallback2Model,
+    fallback2ApiKey,
   };
   try {
     const file = monitorEnvPath();
