@@ -15,7 +15,7 @@ assert.equal(isPlausibleCharacterPageTitle("Manager Kim", "Kim Jang-Cheol (ê¹€ìž
 assert.equal(isPlausibleCharacterPageTitle("Credos", "Lord Credos"), true);
 
 const listed = extractCharactersFromWikitext(
-  "== Characters ==\n* <big>Summary</big>\n* <big>Cheol Kim</big>\n* [[Real Name]]\n"
+  "== Characters ==\n=== <big>Summary</big> ===\n=== <big>Cheol Kim</big> ===\n=== Real Name ===\n"
 );
 assert.deepEqual(listed.map((c) => c.name), ["Cheol Kim", "Real Name"]);
 
