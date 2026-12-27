@@ -90,6 +90,8 @@ interface ProvenanceWriter {
 
 let staleClientWarned = false;
 
+const provRejectLogged = new Set<string>();
+
 function writeProvenance(
   writer: ProvenanceWriter,
   characterId: string,
@@ -98,10 +100,16 @@ function writeProvenance(
   opts: { externalId?: string; url?: string; confidence?: ProvenanceConfidence },
 ): Promise<unknown> {
   // Guardrail: roster-only sources must never claim a chapter position.
+  // Log once per source/field combo per process — 79 identical warnings per
+  // batch (synthesis/debut, kitsu/debut) are noise, not actionable errors.
   if (!SOURCE_CHAPTER_CAPABLE[source] && CHAPTER_POSITION_FIELDS.includes(field)) {
-    console.warn(
-      `[provenance] DITOLAK ${source}/${field} untuk karakter ${characterId}: sumber bukan chapter-capable, tidak boleh menulis posisi chapter.`,
-    );
+    const key = `${source}/${field}`;
+    if (!provRejectLogged.has(key)) {
+      provRejectLogged.add(key);
+      console.warn(
+        `[provenance] DITOLAK ${source}/${field}: sumber bukan chapter-capable, tidak boleh menulis posisi chapter. (selanjutnya di-skip tanpa log)`,
+      );
+    }
     return Promise.resolve(null);
   }
   const confidence: ProvenanceConfidence =
