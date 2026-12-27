@@ -176,18 +176,47 @@ export function formatWikiHost(target: string): string {
   return pageTitle ? `${host}#${pageTitle}` : host;
 }
 
+/**
+ * Inverse of formatWikiHost for reusing persisted media.wikiHost: turn a
+ * stored host ("koreanwebtoons.fandom.com#GOSU") back into the resolver/config
+ * target form ("koreanwebtoons#GOSU"). Invalid/empty input yields "".
+ */
+export function wikiHostToTarget(wikiHost: string | null | undefined): string {
+  const host = (wikiHost || "").trim();
+  if (!host || !isValidWikiTarget(host)) return "";
+  const { subdomain, pageTitle } = parseWikiTarget(host);
+  return pageTitle ? `${subdomain}#${pageTitle}` : subdomain;
+}
+
 /** Path to persistent wiki subdomain cache file. */
 const WIKI_CACHE_FILE = path.resolve(process.cwd(), ".wiki-subdomain-cache.json");
 
+/**
+ * Negative cache entries expire so a transient Fandom failure or an earlier
+ * resolver bug cannot pin a series to "no wiki" forever. Legacy `null` values
+ * on disk are ignored (treated as misses) for the same reason.
+ */
+const WIKI_NEGATIVE_TTL_MS = 24 * 60 * 60 * 1000;
+type WikiCacheEntry = string | { miss: true; until: number };
+
 /** Load persistent cache from disk into memory map. */
-function loadPersistentWikiCache(): Map<string, string | null> {
-  const map = new Map<string, string | null>();
+function loadPersistentWikiCache(): Map<string, WikiCacheEntry> {
+  const map = new Map<string, WikiCacheEntry>();
+  const now = Date.now();
   try {
     const raw = fs.readFileSync(WIKI_CACHE_FILE, "utf8");
     const obj = JSON.parse(raw);
     if (obj && typeof obj === "object") {
       for (const [k, v] of Object.entries(obj)) {
-        map.set(k, v === null ? null : String(v));
+        if (typeof v === "string" && v) {
+          map.set(k, v);
+        } else if (v && typeof v === "object") {
+          const entry = v as { miss?: unknown; until?: unknown };
+          if (entry.miss === true && typeof entry.until === "number" && entry.until > now) {
+            map.set(k, { miss: true, until: entry.until });
+          }
+        }
+        // v === null: legacy permanent miss — drop it so resolution retries.
       }
     }
   } catch {
@@ -197,10 +226,12 @@ function loadPersistentWikiCache(): Map<string, string | null> {
 }
 
 /** Persist memory cache to disk (async, fire-and-forget). */
-function persistWikiCache(map: Map<string, string | null>): void {
+function persistWikiCache(map: Map<string, WikiCacheEntry>): void {
   try {
-    const obj: Record<string, string | null> = {};
+    const now = Date.now();
+    const obj: Record<string, WikiCacheEntry> = {};
     for (const [k, v] of map) {
+      if (typeof v !== "string" && v.until <= now) continue;
       obj[k] = v;
     }
     fs.writeFileSync(WIKI_CACHE_FILE, JSON.stringify(obj, null, 2));
@@ -1196,14 +1227,17 @@ export async function resolveFandomWikiSubdomain(
   minAnilistCharacters = 0,
 ): Promise<string | null> {
   const cacheKey = `${seriesTitle.toLowerCase().trim()}::${minAnilistCharacters}`;
-  if (wikiSubdomainCache.has(cacheKey)) {
-    const cached = wikiSubdomainCache.get(cacheKey) ?? null;
+  const cachedEntry = wikiSubdomainCache.get(cacheKey);
+  if (typeof cachedEntry === "string") {
     // K1: a bare multi-series entry is a known-wrong classification, not a
     // result. Fall through and re-resolve (the cleaned cache drops these
     // anyway; this guards any stale copy).
-    if (!(cached && !cached.includes("#") && isMultiSeriesWiki(cached))) {
-      return cached;
+    if (!(cachedEntry && !cachedEntry.includes("#") && isMultiSeriesWiki(cachedEntry))) {
+      return cachedEntry;
     }
+  } else if (cachedEntry) {
+    if (cachedEntry.until > Date.now()) return null;
+    wikiSubdomainCache.delete(cacheKey);
   }
 
   // 1. Check known mappings first
@@ -1707,7 +1741,7 @@ export async function resolveFandomWikiSubdomain(
     }
   }
 
-  wikiSubdomainCache.set(cacheKey, null);
+  wikiSubdomainCache.set(cacheKey, { miss: true, until: Date.now() + WIKI_NEGATIVE_TTL_MS });
   persistWikiCache(wikiSubdomainCache);
   return null;
 }
@@ -2088,8 +2122,18 @@ export function cleanWikitextForLLM(wikitext: string, maxChars = 5500): string {
   if (histMatch) highSignal += `\n${histMatch[0].slice(0, 3000)}\n`;
   if (bgMatch) highSignal += `\n${bgMatch[0].slice(0, 1500)}\n`;
 
-  if (highSignal.trim().length > 250) {
-    text = highSignal;
+  const trimmedHighSignal = highSignal.trim();
+  if (trimmedHighSignal.length > 250) {
+    if (trimmedHighSignal.length >= text.length * 0.3) {
+      text = highSignal;
+    } else if (text.length > maxChars) {
+      // Selected sections are a small slice of a long page (prose usually lives
+      // under other headings). Keep them first, then fill the remaining budget
+      // with the cleaned page instead of discarding 80-95% of the source.
+      const remainingBudget = Math.max(0, maxChars - trimmedHighSignal.length - 2);
+      text = `${trimmedHighSignal}\n\n${text.trim().slice(0, remainingBudget)}`;
+    }
+    // Otherwise the full cleaned page fits within maxChars: keep it.
   }
 
   // Deduplicate newlines

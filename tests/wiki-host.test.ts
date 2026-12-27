@@ -4,7 +4,7 @@
  * Run: npx tsx -r dotenv/config tests/wiki-host.test.ts
  */
 import assert from "node:assert";
-import { apiUrl, apiUrlForHost, formatWikiHost, franchiseParentFor, isMultiSeriesWiki, isPrefixOnlyCandidate, isValidWikiTarget, parseWikiTarget } from "../src/lib/fandom";
+import { apiUrl, apiUrlForHost, formatWikiHost, franchiseParentFor, isMultiSeriesWiki, isPrefixOnlyCandidate, isValidWikiTarget, parseWikiTarget, wikiHostToTarget } from "../src/lib/fandom";
 
 // Legacy bare subdomain unchanged.
 assert.deepEqual(parseWikiTarget("solo-leveling"), { subdomain: "solo-leveling", pageTitle: undefined });
@@ -74,6 +74,13 @@ assert.equal(isPrefixOnlyCandidate("JoJo's Bizarre Adventure Part 3: Stardust Cr
 assert.equal(isPrefixOnlyCandidate("Death Note", "deathnote"), false);
 assert.equal(isPrefixOnlyCandidate("Tokyo Ghoul", "tokyoghoul"), false);
 assert.equal(isPrefixOnlyCandidate("The Genius Prince's Guide", "the-genius-prince"), true);
+
+// Stored wikiHost can be reused directly as a resolver target.
+assert.equal(wikiHostToTarget("koreanwebtoons.fandom.com#Becoming_the_Monarch"), "koreanwebtoons#Becoming_the_Monarch");
+assert.equal(wikiHostToTarget("flashlight.fandom.com"), "flashlight");
+assert.equal(wikiHostToTarget("wiki.example.org#Naruto"), "wiki.example.org#Naruto");
+assert.equal(wikiHostToTarget(null), "");
+assert.equal(wikiHostToTarget("evil.com:8080/path"), "");
 
 // K2: stub host → franchise parent; ordinary hosts have no parent.
 assert.equal(franchiseParentFor("jojo-no-kimyou-na-bouken-ougon-no-kaze.fandom.com"), "jojo");

@@ -6,7 +6,7 @@
  */
 
 import { prisma } from "../src/lib/prisma";
-import { resolveFandomWikiSubdomain } from "../src/lib/fandom";
+import { resolveFandomWikiSubdomain, wikiHostToTarget } from "../src/lib/fandom";
 import { mediaTitleForms } from "../src/lib/anilist";
 import { cacheClear } from "../src/lib/api-cache";
 
@@ -173,13 +173,16 @@ export async function buildSeriesConfigs(targetAnilistId?: number | null): Promi
   console.log(`[WIKI] Fetching AniList synonyms for ${idsNeedingSynonyms.length} media without overrides...`);
   const synonymsMap = await fetchAniListSynonyms(idsNeedingSynonyms);
 
-  // Separate media into those with overrides (instant) and those needing resolution (network)
+  // Separate media into those with an override or a trusted stored wikiHost
+  // (instant) and those needing resolution (network). Reusing media.wikiHost
+  // avoids re-resolving known wikis and ignores stale negative cache entries.
   const overrideConfigs: SeriesMapping[] = [];
   const toResolve: Array<{ media: typeof medias[0]; synonyms: string[] }> = [];
 
   for (const media of medias) {
     const override = FANDOM_WIKI_OVERRIDES[media.anilistId];
     const synonyms = synonymsMap.get(media.anilistId) || [];
+    const storedWikiHost = media.wikiHost ? wikiHostToTarget(media.wikiHost) : "";
     if (override?.fandomWiki) {
       overrideConfigs.push({
         mediaId: media.id,
@@ -187,6 +190,15 @@ export async function buildSeriesConfigs(targetAnilistId?: number | null): Promi
         title: media.title,
         fandomWiki: override.fandomWiki,
         mainCharacters: override.mainCharacters ?? [],
+        synonyms,
+      });
+    } else if (storedWikiHost) {
+      overrideConfigs.push({
+        mediaId: media.id,
+        anilistId: media.anilistId,
+        title: media.title,
+        fandomWiki: storedWikiHost,
+        mainCharacters: [],
         synonyms,
       });
     } else {
