@@ -84,9 +84,10 @@ function wikiCacheByTitle(): Map<string, string> {
   try {
     const raw = JSON.parse(
       fs.readFileSync(path.resolve(process.cwd(), ".wiki-subdomain-cache.json"), "utf8"),
-    ) as Record<string, string | null>;
+    ) as Record<string, unknown>;
     for (const [key, value] of Object.entries(raw)) {
-      if (value) map.set(key.split("::")[0].trim().toLowerCase(), value);
+      // Negative cache entries are {miss, until} objects, not wiki targets.
+      if (typeof value === "string" && value) map.set(key.split("::")[0].trim().toLowerCase(), value);
     }
   } catch {
     // No cache file: wiki column relies on Media.wikiHost, everything else valid.
