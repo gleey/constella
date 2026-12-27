@@ -23,7 +23,8 @@
 # ==============================================================================
 # Environment Variables (NEVER commit secrets — use .env.example for template)
 # Includes DATABASE_URL, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY,
-# ADMIN_SECRET, ADMIN_TOKEN, ADMIN_USERNAME, ADMIN_PASSWORD_HASH, ADMIN_PATH
+# ADMIN_SECRET, ADMIN_TOKEN, ADMIN_USERNAME, ADMIN_PASSWORD_HASH, ADMIN_PATH,
+# and LLM monitor credentials (.env.monitor)
 # ==============================================================================
 .env
 .env.*
@@ -99,6 +100,7 @@ Desktop.ini
 # ==============================================================================
 *.local
 *.local.json
+*.tmp
 logs/
 tmp/
 .cache/

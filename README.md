@@ -86,240 +86,6 @@ Pengguna menggeser slider ke Bab N (atau membuka /media/[id]?chapter=N)
 
 ---
 
-## 📂 File Kunci & Fungsinya
-
-Peta file yang paling menentukan perilaku Constella — mulai dari kontrak zero-spoiler di backend sampai pipeline ingestion.
-
-### 🛡️ Inti Zero-Spoiler (Backend Contract)
-
-| File | Fungsi |
-|---|---|
-| `prisma/schema.prisma` | Sumber kebenaran model temporal: `introducedAtChapter`, `validFrom`/`validUntil`, `lastAppearanceChapter`, `debutKnown`, relasi seri, `CharacterSourceProvenance`, `AiProviderConfig`/`AiExtractionSetting`, `Ticket`, `SyncLog`, `SitePage`. |
-| `src/lib/temporal.ts` | Satu-satunya tempat aturan `validFrom`/`validUntil` divalidasi & difilter. |
-| `src/lib/character-timeline.ts` | Guardrail bab: clamp ke `1..totalChapters` & tolak `lastAppearance` sebelum debut. |
-| `src/app/api/media/**` | API publik katalog & graph (`?chapter=N`); membuang field internal sebelum respons dikirim. |
-| `tests/graph.test.ts` | Integration test anti-kebocoran spoiler (butuh DB ter-seed). |
-
-### 🕸️ Kanvas Graf (Frontend)
-
-| File | Fungsi |
-|---|---|
-| `src/components/GraphCanvas.tsx` | Engine Cytoscape.js: render node/edge, warna kategori, reset reveal. |
-| `src/lib/graph-layout.ts` | Layout *chapter-aware*: protagonis di pusat, karakter tanpa relasi dipisah ke grid. |
-| `src/lib/edge-routing.ts` | `edgeBend`: garis lurus bila jalur bersih, melengkung hanya saat melewati node. |
-| `src/components/ChapterSlider.tsx` | Slider pemilih bab; memicu filter ulang & reset state spoiler. |
-| `src/components/FloatingPanel.tsx` | Panel detail karakter: semua tipe relasi aktif + `SpoilerToggle`. |
-
-### 🛰️ Ingestion & Sumber Data
-
-| File | Fungsi |
-|---|---|
-| `scripts/seed-popular.ts` | **Tier 1** — bulk katalog AniList tanpa AI. |
-| `src/lib/live-chapters.ts` | Jumlah bab live: MangaUpdates → MangaDex (fallback outage) → Kitsu. |
-| `src/lib/fandom.ts` | Scraper Fandom MediaWiki: unified search, infobox terender, cache subdomain persisten. |
-| `src/lib/alt-sources.ts` | Adapter cadangan roster/potret: Wikipedia, Kitsu, Jikan, dan Bangumi (opt-in; tidak menulis field bab). |
-| `src/lib/provenance.ts` | Pencatat `CharacterSourceProvenance` per field + guardrail `SOURCE_CHAPTER_CAPABLE`. |
-| `scripts/enrich-fandom.ts` | **Tier 2** — ekstraksi kategori Fandom ke tabel review (tanpa LLM). |
-| `scripts/enrich-all.ts` | **Tier 3** — batch lore enrichment komprehensif ke DB. |
-| `src/lib/gemini.ts` | Ekstraksi LLM 4-tahap: Gemini → Groq → OpenRouter → Gemma. |
-| `src/lib/name-resolution.ts`, `src/lib/name-dedupe.ts` | Map nama hasil LLM ke FK karakter; normalisasi alias & gabung duplikat. |
-| `scripts/run-global-lore-sync.ts` | Orkestrator global: ingest cast → enrich-all. |
-
-### ⚙️ Operasional & Sinkronisasi
-
-| File | Fungsi |
-|---|---|
-| `scripts/run-background-daemon.ts` | Daemon sinkronisasi berkala (interval 6 jam). |
-| `src/lib/background-sync.ts` | Engine sinkronisasi Tier 1 & 2 terjadwal (+ cancel). |
-| `src/lib/sync-lock.ts` | `pg_try_advisory_lock` — cegah daemon/CLI saling bertabrakan. |
-| `src/lib/console-capture.ts` + `src/app/admin/console/` | Ring buffer 500 baris log server untuk live console. |
-| `scripts/sync-catalog-continuous.ts` | Crawler katalog AniList berkelanjutan (rate-limit safe). |
-
-### 🔐 Admin, Auth & Keamanan
-
-| File | Fungsi |
-|---|---|
-| `src/proxy.ts` | Proteksi rute admin + rewrite `ADMIN_PATH`. |
-| `src/lib/admin-auth.ts` | Cookie sesi HMAC-SHA256 `httpOnly`, constant-time compare, `requireAdmin`. |
-| `src/lib/admin-password.ts` | Hash & verifikasi password admin via Node `scrypt`. |
-| `src/lib/rate-limit.ts` | Fixed-window limiter untuk percobaan login admin. |
-| `src/lib/ai-config.ts` | Rantai provider AI dari DB: enkripsi AES-256-GCM, fallback env, sanitasi settings ekstraksi. |
-| `src/app/admin/settings/` | UI pengaturan urutan provider, model, key, dan tuning ekstraksi. |
-| `src/app/admin/tickets/` + `src/app/contact/` | Form laporan publik (`Ticket`) dan antrean review admin. |
-| `next.config.ts` | Header keamanan (CSP, `X-Frame-Options`, `nosniff`) & rewrite `ADMIN_PATH`. |
-
-### 🧾 Konfigurasi & Pengujian
-
-| File | Fungsi |
-|---|---|
-| `.env.example` | Template env: `DATABASE_URL`, kunci AI provider, kredensial admin, `ADMIN_PATH`, interval sync & tuning ekstraksi. |
-| `prisma.config.ts` | Konfigurasi Prisma 7 CLI & datasource. |
-| `tests/` | 21 test assert-based: graph zero-leak, route contract, auth, provenance, provider chain, parser wiki, dll. |
-
----
-
-## 🚀 Panduan Memulai (Getting Started)
-
-### Kebutuhan Sistem (Prerequisites)
-- **Node.js** ≥ 20.9.0 (syarat Next.js 16)
-- **PostgreSQL** ≥ 15.x
-- **npm** (atau pnpm / yarn)
-
-### 1. Clone & Instalasi
-
-```bash
-git clone https://github.com/gleey/constella.git
-cd constella
-npm install
-```
-
-### 2. Konfigurasi Environment (`.env`)
-
-Salin file `.env.example` menjadi `.env`:
-
-```bash
-cp .env.example .env
-```
-
-Sesuaikan nilai variabel di `.env`:
-
-```env
-# ==============================================================================
-# Database Configuration (PostgreSQL + Prisma)
-# ==============================================================================
-DATABASE_URL="postgresql://USER:PASSWORD@localhost:5432/spoiler_free_map?schema=public"
-
-# ==============================================================================
-# AI / LLM Configuration (Tahap 3 - Wikitext Ingestion)
-# Fallback Chain: 1. Gemini Utama -> 2. Groq -> 3. OpenRouter -> 4. Gemini Gemma
-# Urutan provider/model/key dapat diubah dari /admin/settings (key terenkripsi di DB).
-# ==============================================================================
-# Opsional: kunci enkripsi key yang disimpan di DB. Default = ADMIN_SECRET.
-# AI_CONFIG_SECRET="another-long-random-secret"
-
-GEMINI_API_KEY="your-gemini-api-key-here"
-GEMINI_MODEL="gemini-3.5-flash, gemini-3.5-flash-lite, gemini-flash-lite-latest, gemini-3.1-flash-lite, gemini-3-flash-preview"
-
-GROQ_API_KEY="your-groq-api-key-here"
-GROQ_MODEL="openai/gpt-oss-120b"
-
-OPENROUTER_API_KEY="your-openrouter-api-key-here"
-OPENROUTER_MODEL="openrouter/free"
-
-# Order 4 fallback via Gemini API (hanya aktif jika GROQ_API_KEY & OPENROUTER_API_KEY ikut terisi)
-GEMMA_MODEL="gemini/gemma-4-31b-it, gemini/gemma-4-26b-a4b-it"
-
-# ==============================================================================
-# Security & Admin Authentication
-# ==============================================================================
-# Secret untuk menandatangani cookie sesi HMAC-SHA256 & header x-admin-token.
-ADMIN_SECRET="constella-admin-secret"
-
-# Login UI di /admin/login memakai username + hash scrypt (bukan password plaintext).
-# Generate hash dengan:
-#   npx tsx -e "import('./src/lib/admin-password.ts').then(m=>console.log(m.hashAdminPassword('PASSWORD_BARU')))"
-ADMIN_USERNAME="admin"
-ADMIN_PASSWORD_HASH=""
-
-# Opsional: sembunyikan UI admin di /<ADMIN_PATH> (mis. "console-x7k29q") agar /admin membalas 404.
-ADMIN_PATH=""
-
-# ==============================================================================
-# Background Daemon & Serverless Stability (opsional)
-# ==============================================================================
-# Set "true" pada server/VM/VPS untuk mengaktifkan daemon Tier 1 (tanpa AI).
-# Kosongkan pada deploy serverless (Vercel) dan gunakan cron eksternal.
-ENABLE_IN_APP_DAEMON="true"
-
-# Opsional: aktifkan lore sync otomatis berkala (MEMAKAN TOKEN AI)
-ENABLE_AUTO_LORE_SYNC=""
-LORE_SYNC_INTERVAL_HOURS="168"
-LORE_SYNC_BATCH="2"
-LORE_SYNC_REVIEW="true"
-LORE_SYNC_CONCURRENCY="2"
-
-# Opsional: interval catalog sync Tier 1 dalam jam (default kode 6; 24 disarankan).
-CATALOG_SYNC_INTERVAL_HOURS="24"
-
-# Opsional: izinkan roster karakter Bangumi (opt-in, hanya nama/potret; tanpa field bab).
-# BANGUMI_ROSTER="1"
-
-# Opsional: base URL produksi untuk OpenGraph, sitemap.xml, dan robots.txt
-NEXT_PUBLIC_SITE_URL="https://constella.app"
-```
-
-### 3. Setup Database & Migrasi
-
-```bash
-# Generate Prisma Client
-npx prisma generate
-
-# Terapkan seluruh migrasi skema database (13 migrasi)
-npx prisma migrate deploy
-
-# Opsional, lokal saja: dorong skema langsung tanpa migrasi saat eksperimen
-# npx prisma db push
-
-# Jalankan seed data uji coba (memuat kasus uji temporal)
-npx prisma db seed
-```
-
-*(Untuk pengembangan skema baru di lokal, gunakan `npx prisma migrate dev`.)*
-
-### 4. Menjalankan Aplikasi
-
-```bash
-npm run dev
-```
-
-Buka peramban di [http://localhost:3000](http://localhost:3000).
-
-### 5. Otorisasi Admin
-
-- Pada mode lokal (`NODE_ENV !== "production"`) saat `ADMIN_SECRET` belum di-set, endpoint dan halaman admin dapat diakses tanpa autentikasi untuk mempermudah pengembangan.
-- Saat `ADMIN_SECRET` dan `ADMIN_PASSWORD_HASH` diisi (wajib untuk produksi), buka `/admin/login` (atau `/<ADMIN_PATH>/login` jika `ADMIN_PATH` aktif) lalu masuk menggunakan `ADMIN_USERNAME` dan password yang sesuai untuk mendapatkan cookie sesi `httpOnly` berdurasi 30 hari.
-- Untuk skrip atau *curl*, kirim `x-admin-token: <ADMIN_SECRET>` atau `Authorization: Bearer <ADMIN_SECRET>`.
-
----
-
-## 🛠️ CLI Skrip & Otomatisasi Data
-
-Proyek ini menyediakan skrip npm dan CLI di folder `scripts/` untuk sinkronisasi katalog, perbaikan metadata, dan ekstraksi lore:
-
-| Perintah | Deskripsi | Opsi Berguna |
-|---|---|---|
-| `npm run dev` | Menjalankan server Next.js lokal | `-` |
-| `npm run build` | Build bundle production | `-` |
-| `npm run start` | Menjalankan server production Next.js | `-` |
-| `npm run lint` | Memeriksa kode dengan ESLint | `-` |
-| `npm run sync:daemon` | Menjalankan background worker daemon (interval 6 jam) | `-` |
-| `npm run sync:catalog` | Crawler katalog AniList berkelanjutan (tanpa AI) | `--maxPages=20`, `--ongoingOnly`, `--loop` |
-| `npm run sync:ongoing` | Update metadata & jumlah bab seri yang masih *ongoing/releasing* | `-` |
-| `npm run sync:repair` | Memperbaiki cover media & URL foto karakter live | `-` |
-| `npm run sync:lore:global` | Lore sync global: ingest cast (no AI) → `enrich-all` (AI, memakan token) | `--limit=20` |
-| `npx tsx -r dotenv/config scripts/seed-popular.ts` | **Tier 1:** Bulk ingest katalog judul populer dari AniList (tanpa AI) | `--pages=2`, `--perPage=20`, `--limit=40`, `--country=KR`, `--sort=POPULARITY_DESC`, `--media-only`, `--throttle=800`, `--dry-run` |
-| `npx tsx -r dotenv/config scripts/ingest-fandom-cast.ts` | Ingest roster karakter dari wiki Fandom / fallback langsung ke tabel `Character` | `--mediaId=<anilistId>`, `--limit=500`, `--empty-only`, `--sources=bangumi`, `--dry-run` |
-| `npx tsx -r dotenv/config scripts/enrich-fandom.ts` | **Tier 2:** Ekstraksi kategori Fandom ke antrean review `DraftIngestion` | `--mediaId=<uuid>`, `--title="Solo Leveling"`, `--all`, `--limit=50`, `--auto-approve`, `--dry-run` |
-| `npx tsx -r dotenv/config scripts/enrich-all.ts` | **Tier 3:** Batch lore enrichment komprehensif langsung ke DB | `--mediaId=<uuid>`, `--series=<slug>`, `--limit=20`, `--max-llm-calls=N`, `--max-llm-attempts=N`, `--resume`, `--only-missing-lore`, `--rewrite` |
-| `npx tsx -r dotenv/config scripts/backfill-debut.ts` | Backfill `debutKnown`, `isProtagonist`, bab debut & `lastAppearanceChapter` dari infobox Fandom | `--max-media N`, `--per-media N`, `--media "<judul>"`, `--last-appearance` |
-| `npx tsx -r dotenv/config scripts/backfill-relations.ts` | Backfill tautan `PREQUEL`/`SEQUEL` AniList untuk katalog yang ada | `--max-media N`, `--concurrency N` |
-| `npx tsx -r dotenv/config scripts/backfill-live-chapters.ts` | Backfill jumlah bab live untuk seri *releasing* ber-placeholder 100 bab | `-` |
-| `npx tsx -r dotenv/config scripts/backfill-live-statuses.ts` | Backfill status rilis media via AniList (authoritative by `anilistId`) | `-` |
-| `npx tsx -r dotenv/config scripts/backfill-ratings-and-status.ts` | Backfill rating konten & status rilis seluruh media via AniList | `-` |
-| `npx tsx -r dotenv/config scripts/audit-wiki-resolution.ts` | Audit resolusi wiki seluruh katalog (deteksi seri tanpa wiki/karakter) | `--min-chars=5` |
-| `npx tsx -r dotenv/config scripts/fix-factions.ts` | Perbaikan relasi keanggotaan faksi karakter | `-` |
-| `npx tsx -r dotenv/config scripts/remove-duplicates.ts` | Audit duplikat media lama & URL gambar rusak (default dry-run) | `--apply` |
-| `npx tsx -r dotenv/config scripts/audit-lore-coverage.ts` | Audit read-only coverage katalog/karakter/wiki + provenance; menulis snapshot `graphify-out/lore-coverage.json` | `--since=<ISO/date>`, `--wait-lock` |
-| `npx tsx scripts/diff-lore-snapshots.ts` | Diff dua snapshot audit: delta metrik global + media yang menang/kehilangan lore (per ID) | `<before.json> <after.json>` |
-| `npx tsx -r dotenv/config scripts/backfill-temporal-ranges.ts` | Clamp data temporal legacy di luar `totalChapters` (debut, `lastAppearance`, `validFrom`, `validUntil`), idempoten | `--apply` |
-| `npx tsx -r dotenv/config scripts/backfill-legacy-provenance.ts` | Tandai baris lore pra-provenance sebagai `legacy` (origin jujur, bukan tebakan `fandom`) | `--apply` |
-| `npx tsx -r dotenv/config scripts/normalize-character-names.ts` | Higiene nama karakter: trim, spasi ganda, zero-width, placeholder `???` → `Unknown` | `--apply` |
-| `npx tsx scripts/approve-draft-relationships.ts` | Serap relasi yang tertahan di draft lama ke graf aktif, lalu bersihkan `parsedJson` | `--apply` |
-
-> Pastikan file `.env` sudah terkonfigurasi. Gunakan `-r dotenv/config` saat memanggil `npx tsx` langsung agar seluruh variabel environment termuat.
-
----
-
 ## 📡 Dokumentasi Endpoint API
 
 ### 🌐 Public API
@@ -385,6 +151,7 @@ Proyek ini menyediakan skrip npm dan CLI di folder `scripts/` untuk sinkronisasi
 | `GET` | `/api/admin/console` | Tail output console server secara live dari ring buffer (query: `since`, `level`, `limit`) |
 | `GET` / `POST` | `/api/admin/health` | Audit metrik kelengkapan data katalog & karakter (`debutUnknown`, `lastAppearanceMissing`, `debutCoverage`, `pendingDrafts`); POST membersihkan `lastAppearanceChapter` yang lebih kecil dari bab debut |
 | `GET` / `PUT` | `/api/admin/ai-settings` | Rantai provider AI (urutan, model, enabled, key terenkripsi; GET tidak pernah mengembalikan key plaintext) & tuning ekstraksi |
+| `GET` / `PUT` | `/api/admin/monitor-settings` | Konfigurasi LLM Monitor batch (provider utama + 2 fallback) di `.env.monitor`; GET tidak pernah mengembalikan key plaintext |
 | `GET` | `/api/admin/tickets` | Daftar tiket laporan publik (filter `status` & `type`) |
 | `PATCH` / `DELETE` | `/api/admin/tickets/[id]` | Ubah status tiket (`OPEN`/`IN_PROGRESS`/`DONE`) atau hapus tiket |
 | `POST` | `/api/admin/catalog-import` | Impor massal atau update rilisan *ongoing* dari AniList |
@@ -411,15 +178,18 @@ Proyek ini menyediakan skrip npm dan CLI di folder `scripts/` untuk sinkronisasi
 
 ## 🧪 Pengujian (Automated Testing)
 
-Proyek ini menyediakan 21 test assert-based tanpa framework, masing-masing berdiri sendiri:
+Proyek ini menyediakan 28 file test assert-based tanpa framework, masing-masing berdiri sendiri:
 
 ```bash
-npx tsx tests/<nama>.test.ts
+npx tsx --test tests/*.test.ts
+# atau satu file: npx tsx tests/<nama>.test.ts
 ```
 
 **Unit / kontrak (tanpa database):**
 - `edge-routing`, `graph-layout`, `season-chapters`, `character-timeline` — routing garis, layout chapter-aware, penomoran season/volume, clamp bab & aturan *last appearance*.
-- `relations`, `media-relations`, `wiki-relations`, `wiki-host` — kategori relasi, `PREQUEL`/`SEQUEL` + reuse debut, parser infobox deterministik, resolusi host MediaWiki.
+- `relations`, `media-relations`, `wiki-relations`, `wiki-host`, `character-wiki-title` — kategori relasi, `PREQUEL`/`SEQUEL` + reuse debut, parser infobox deterministik, resolusi host & judul halaman MediaWiki.
+- `wiki-cache`, `clean-wikitext`, `fandom-transient` — TTL negative cache subdomain wiki, pemotongan wikitext panjang, retry kegagalan transient Fandom.
+- `anilist-rate`, `catalog-schedule`, `monitor-config` — pacing & retry 429 AniList, penjadwalan catalog sync, parser konfigurasi LLM Monitor.
 - `security`, `audit-keys`, `name-resolution` — auth/proxy/SSRF, definisi metrik audit & dedupe, regresi resolver nama.
 - `gemini-normalize`, `enrich-budget`, `lore-concurrency`, `bangumi-roster`, `purge-guard` — normalisasi output LLM, budget LLM global, paralelisme lore, adapter Bangumi, guard purge roster kosong.
 
