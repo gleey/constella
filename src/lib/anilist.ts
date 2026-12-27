@@ -12,6 +12,39 @@ const ANILIST_URL = "https://graphql.anilist.co";
 
 const ANILIST_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours
 
+// Stay under AniList's ~90 req/min public limit even when a batch scans many
+// series with no characters to enrich. A 429 sets a shared cooldown so queued
+// calls do not keep hammering the API (observed bursts of 45+ failures).
+const ANILIST_MIN_INTERVAL_MS = 700;
+const ANILIST_MAX_ATTEMPTS = 4;
+const ANILIST_MAX_BACKOFF_MS = 30_000;
+const ANILIST_MAX_RETRY_AFTER_MS = 120_000;
+let anilistNextSlotAt = 0;
+let anilistCooldownUntil = 0;
+let anilistSlotChain: Promise<void> = Promise.resolve();
+
+function reserveAniListSlot(): Promise<void> {
+  const run = anilistSlotChain.then(async () => {
+    const delay = Math.max(anilistNextSlotAt, anilistCooldownUntil) - Date.now();
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    anilistNextSlotAt = Date.now() + ANILIST_MIN_INTERVAL_MS;
+  });
+  anilistSlotChain = run.catch(() => undefined);
+  return run;
+}
+
+/** Parse a Retry-After header (seconds or HTTP date) into a bounded delay. */
+export function parseRetryAfterMs(value: string | null): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Math.min(Number(trimmed) * 1000, ANILIST_MAX_RETRY_AFTER_MS);
+  }
+  const timestamp = Date.parse(trimmed);
+  if (Number.isNaN(timestamp)) return null;
+  return Math.max(0, Math.min(timestamp - Date.now(), ANILIST_MAX_RETRY_AFTER_MS));
+}
+
 interface AniListMedia {
   id: number;
   title: { romaji: string; english: string | null; native: string | null };
@@ -213,27 +246,45 @@ query ($id: Int) {
   }
 }`;
 
+function anilistBackoffMs(attempt: number): number {
+  return Math.min(ANILIST_MAX_BACKOFF_MS, 2000 * 2 ** (attempt - 1));
+}
+
 async function gql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
   let lastErr: unknown;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= ANILIST_MAX_ATTEMPTS; attempt++) {
     try {
+      await reserveAniListSlot();
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 15000);
-      const res = await fetch(ANILIST_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ query, variables }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-      if (!res.ok) throw new Error(`AniList API ${res.status}: ${await res.text()}`);
+      let res: Response;
+      try {
+        res = await fetch(ANILIST_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ query, variables }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+      if (!res.ok) {
+        const retryAfterMs = parseRetryAfterMs(res.headers?.get("retry-after") ?? null);
+        const waitMs = retryAfterMs ?? anilistBackoffMs(attempt);
+        if ((res.status === 429 || res.status >= 500) && attempt < ANILIST_MAX_ATTEMPTS) {
+          anilistCooldownUntil = Math.max(anilistCooldownUntil, Date.now() + waitMs);
+          lastErr = new Error(`AniList API ${res.status}: ${await res.text()}`);
+          continue;
+        }
+        throw new Error(`AniList API ${res.status}: ${await res.text()}`);
+      }
       const json = await res.json();
       if (json.errors) throw new Error(`AniList: ${json.errors[0].message}`);
       return json.data;
     } catch (err) {
       lastErr = err;
-      if (attempt < 3) {
-        await new Promise((r) => setTimeout(r, 2000 * attempt));
+      if (attempt < ANILIST_MAX_ATTEMPTS) {
+        anilistCooldownUntil = Math.max(anilistCooldownUntil, Date.now() + anilistBackoffMs(attempt));
       }
     }
   }
