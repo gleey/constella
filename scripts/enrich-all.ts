@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { prisma } from "../src/lib/prisma";
 import { fetchMediaDetail } from "../src/lib/anilist";
-import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage, formatWikiHost, isMultiSeriesWiki, isPrefixOnlyCandidate } from "../src/lib/fandom";
+import { fetchCharacterWikitextSmart, cleanWikitextForLLM, parseDebutFromWikitext, parseLastAppearanceFromWikitext, fetchCharacterImage, formatWikiHost, isMultiSeriesWiki, isHubWiki, isPrefixOnlyCandidate } from "../src/lib/fandom";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-sources";
 import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit, getLlmTimeouts, resetLlmTimeouts, getNetworkFailures, getConsecutiveNetworkFailures, resetNetworkFailures, isNetworkAbortError } from "../src/lib/gemini";
@@ -901,6 +901,9 @@ async function main() {
       if (!w) return 2;
       if (w.includes("#")) return 1;
       if (isMultiSeriesWiki(w)) return 1;
+      // Bare hub target (webtoon/vsbattles/... tanpa #Page): roster-nya bukan
+      // series-scoped (fetcher mengembalikan []), jadi setara tanpa wiki.
+      if (isHubWiki(w)) return 2;
       const sub = w.replace(/\.fandom\.com$/, "").toLowerCase();
       if (sub.startsWith("the-") && isPrefixOnlyCandidate(c.title, sub)) return 2;
       return 0;

@@ -328,6 +328,16 @@ export function isMultiSeriesWiki(target: string): boolean {
   return (MULTI_SERIES_WIKIS as readonly string[]).includes(subdomain.toLowerCase());
 }
 
+/** Hub wikis (webtoon, vsbattles, ...): usable ONLY with a `#Page` target.
+ * A bare hub subdomain has no series identity — its Category:Characters mixes
+ * every series on the hub (probe 4.1: the 35-char webtoon phantom roster
+ * copied across 39 unrelated media). Unlike isMultiSeriesWiki, a hub#Page
+ * target is a legitimate, series-scoped roster source. */
+export function isHubWiki(target: string): boolean {
+  const { subdomain } = parseWikiTarget(target || "");
+  return (HUB_WIKIS as readonly string[]).includes(subdomain.toLowerCase());
+}
+
 /**
  * Prefix-only candidate (plan K1/F3): the guessed subdomain is just the
  * first 2+ slug tokens of a longer title ("the-genius" for "The Genius
@@ -2621,6 +2631,17 @@ export async function fetchFandomCategoryCharactersPaginated(
 
   const { subdomain, pageTitle } = parseWikiTarget(wikiSubdomain);
   if (!subdomain) return [];
+
+  // Bare multi-series / hub target (no #Page): the general Characters category
+  // is every series' cast mixed. Return [] instead of importing a phantom
+  // roster into an unrelated series (plan K5/F2 + webtoon probe 4.1).
+  // A hub#Page target IS series-scoped — fall through to fetchHubWikiCharacters.
+  if (!pageTitle && (isMultiSeriesWiki(subdomain) || isHubWiki(subdomain))) {
+    console.warn(
+      `[CAST-BLOCK] ${subdomain}: host multi-seri/hub tanpa #Page — kategori karakter umum dilewati.`,
+    );
+    return [];
+  }
 
   // Hub wiki mode: extract from series categories and wikitext.
   // ponytail: no fallback to the hub's general Character category below —

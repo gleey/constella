@@ -41,7 +41,7 @@ import {
   resetLlmTimeouts,
 } from "./gemini";
 import { getExtractionSettings } from "./ai-config";
-import { isMetaPageName, isPlaceholderName, resolveCharacterName, resolveNames } from "./name-resolution";
+import { isMetaPageName, isPlaceholderName, resolveCharacterName, resolveNames, buildIdentityEntries, findForeignDescriptionOwner } from "./name-resolution";
 import { fetchAltCharacterText, fetchAltCharacterRoster } from "./alt-sources";
 import { normalizeName, shouldMergeCharacters, canonicalizeName } from "./name-dedupe";
 import { saveMediaRelations } from "./media-relations";
@@ -1403,16 +1403,22 @@ async function runLoreSync(targetAnilistId?: number, batch?: number, runId = 0, 
           if (parsed.descriptions && parsed.descriptions.length > 0) {
             let descWritten = 0;
             await prisma.characterDescription.deleteMany({ where: { characterId: dbChar.id } });
+            const identityEntries = dbCharacters.flatMap(buildIdentityEntries);
             for (const d of parsed.descriptions) {
               const vFrom = Math.max(1, d.validFrom || introduced);
               const vUntil = d.validUntil !== null && d.validUntil > vFrom ? d.validUntil : null;
               // Guard against AI hallucination assigning another character's lore:
-              // reject descriptions that explicitly start with a different character's full name.
-              const startsWithOther = dbCharacters.some(o =>
-                o.id !== dbChar.id && d.text.toLowerCase().startsWith(o.name.toLowerCase())
+              // reject descriptions owned by a different character. Uses the
+              // shared paren-stripped token-boundary matcher (batch30 "Usato
+              // (ウサト)" incident: the old startsWith check missed paren
+              // qualifiers).
+              const foreign = findForeignDescriptionOwner(
+                { id: dbChar.id, name: dbChar.name, aliases: dbChar.aliases ?? [] },
+                d.text,
+                identityEntries,
               );
-              if (startsWithOther) {
-                addLog(`[Lore Sync] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain).`);
+              if (foreign) {
+                addLog(`[Lore Sync] Deskripsi ${dbChar.name} dibuang (teks milik ${foreign.source}).`);
                 continue;
               }
               try {

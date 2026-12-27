@@ -4,7 +4,7 @@
  * Run: npx tsx -r dotenv/config tests/wiki-host.test.ts
  */
 import assert from "node:assert";
-import { apiUrl, apiUrlForHost, formatWikiHost, franchiseParentFor, isMultiSeriesWiki, isPrefixOnlyCandidate, isValidWikiTarget, parseWikiTarget, wikiHostToTarget } from "../src/lib/fandom";
+import { apiUrl, apiUrlForHost, formatWikiHost, franchiseParentFor, isHubWiki, isMultiSeriesWiki, isPrefixOnlyCandidate, isValidWikiTarget, parseWikiTarget, wikiHostToTarget } from "../src/lib/fandom";
 
 // Legacy bare subdomain unchanged.
 assert.deepEqual(parseWikiTarget("solo-leveling"), { subdomain: "solo-leveling", pageTitle: undefined });
@@ -64,6 +64,21 @@ assert.equal(isMultiSeriesWiki("mysingingmonsters"), true);
 assert.equal(isMultiSeriesWiki("jojo"), false);
 assert.equal(isMultiSeriesWiki("deathnote"), false);
 assert.equal(isMultiSeriesWiki("webtoon#PIGPEN"), false);
+
+// Hub hosts: bare target is a phantom-roster source (Category:Characters
+// mixes every series), only #Page is series-scoped. isHubWiki keys on the
+// subdomain regardless of #Page — the bare-vs-page distinction lives in the
+// caller (fetcher blocks bare targets, keeps hub#Page).
+assert.equal(isHubWiki("webtoon"), true);
+assert.equal(isHubWiki("webtoon.fandom.com"), true);
+assert.equal(isHubWiki("webtoon#PIGPEN"), true);
+assert.equal(isHubWiki("vsbattles"), true);
+assert.equal(isHubWiki("asurascans"), true);
+assert.equal(isHubWiki("koreanwebtoons"), true);
+assert.equal(isHubWiki("koreanwebtoons.fandom.com#Solo_Leveling"), true);
+assert.equal(isHubWiki("jojo"), false);
+assert.equal(isHubWiki("isekai"), false);
+assert.equal(isHubWiki(""), false);
 
 // K1/F3: prefix-only guesses (first 2+ slug tokens of a longer title) flag;
 // legitimate shared-franchise and single-token brands do not.

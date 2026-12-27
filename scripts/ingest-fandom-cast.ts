@@ -9,7 +9,7 @@
  */
 
 import { prisma } from "../src/lib/prisma";
-import { fetchFandomCategoryCharactersPaginated, isMultiSeriesWiki } from "../src/lib/fandom";
+import { fetchFandomCategoryCharactersPaginated, isMultiSeriesWiki, isHubWiki } from "../src/lib/fandom";
 import { fetchAltCharacterRoster, type AltSourceName } from "../src/lib/alt-sources";
 import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
 import { canonicalizeName, shouldMergeCharacters } from "../src/lib/name-dedupe";
@@ -44,9 +44,11 @@ async function main() {
     if (emptyOnly && media._count.characters > 0) continue;
 
     // K5/F2: a multi-series host's category is every series' cast mixed —
-    // never ingest it as this series' roster.
-    if (config.fandomWiki && isMultiSeriesWiki(config.fandomWiki)) {
-      console.log(`\n[CAST-BLOCK] ${config.title}: host multi-seri ${config.fandomWiki} — cast Fandom dilewati, sumber alternatif dipakai.`);
+    // never ingest it as this series' roster. Bare hub targets (webtoon,
+    // vsbattles, ... without #Page) have the same problem; only hub#Page is
+    // series-scoped.
+    if (config.fandomWiki && (isMultiSeriesWiki(config.fandomWiki) || (isHubWiki(config.fandomWiki) && !config.fandomWiki.includes("#")))) {
+      console.log(`\n[CAST-BLOCK] ${config.title}: host multi-seri/hub ${config.fandomWiki} — cast Fandom dilewati, sumber alternatif dipakai.`);
     } else if (config.fandomWiki) {
       // Primary source: the series' own Fandom wiki category.
       console.log(`\n=== [CAST] ${config.title} (${config.fandomWiki}.fandom.com) ===`);

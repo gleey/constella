@@ -40,7 +40,7 @@ import {
   isSlotLikeName,
   type IdentityEntry,
 } from "../src/lib/name-resolution";
-import { isMultiSeriesWiki } from "../src/lib/fandom";
+import { isMultiSeriesWiki, isHubWiki } from "../src/lib/fandom";
 import { META_TEXT_DESC_PATTERN, VOLUME_SYNOPSIS_DESC_PATTERN, NO_INFO_DESC_PATTERN } from "../src/lib/gemini";
 
 const UMBRELLA_ROSTER_NAMES = [
@@ -200,8 +200,11 @@ async function main() {
           cacheByTitle.get(m.title.toLowerCase().trim()) ??
           (m.wikiHost ? m.wikiHost.replace(/\.fandom\.com$/, "") : null);
         if (!value) return "none";
-        // K1/F2: a bare multi-series host is not a dedicated wiki.
+        // K1/F2: a bare multi-series host is not a dedicated wiki. A bare hub
+        // (webtoon/vsbattles/... tanpa #Page) juga bukan dedicated — roster
+        // kategorinya mencampur semua seri (webtoon phantom roster probe 4.1).
         if (isMultiSeriesWiki(value)) return "none";
+        if (!value.includes("#") && isHubWiki(value)) return "none";
         return value.includes("#") ? "hub" : "dedicated";
       };
 
