@@ -87,6 +87,100 @@ export function duplicateKey(str: string): string {
 }
 
 /**
+ * Identity helpers for prose misattribution guards (enrich-all, background
+ * lore sync, audit-lore-coverage). Parenthetical qualifiers drop here
+ * ("Anak Zahard (Original)" ≡ "Anak Zahard") so a description opening with
+ * the base name is recognised as the same person's; duplicateKey itself
+ * KEEPS qualifier tokens because 363 legit adaptation groups would otherwise
+ * collapse.
+ */
+function stripIdentityParens(str: string): string {
+  return str.replace(/\([^)]*\)/g, " ");
+}
+
+export function identityTokens(str: string): string[] {
+  return duplicateKeyTokens(stripIdentityParens(str));
+}
+
+export function identityKey(str: string): string {
+  return duplicateKey(stripIdentityParens(str));
+}
+
+export interface DescriptionIdentityOwner {
+  id: string;
+  name: string;
+  aliases: string[];
+}
+
+export interface IdentityEntry {
+  id: string;
+  source: string;
+  tokens: string[];
+}
+
+function isTokenSubset(a: Set<string>, b: Set<string>): boolean {
+  return a.size > 0 && [...a].every((t) => b.has(t));
+}
+
+/**
+ * A candidate name/alias belongs to the SAME person as the owner when keys
+ * match, one token-set contains the other ("Thomas D. Shurle" ⊇ "Thomas"),
+ * or they are spelled identically. Without this, a character's own short
+ * name starting a description would look like another character's lore.
+ */
+export function isSamePersonIdentity(
+  owner: Pick<DescriptionIdentityOwner, "name" | "aliases">,
+  candStr: string,
+): boolean {
+  const candKey = identityKey(candStr);
+  const candTokens = new Set(identityTokens(candStr));
+  return [owner.name, ...owner.aliases].some((s) => {
+    if (s.toLowerCase() === candStr.toLowerCase()) return true;
+    if (candKey && identityKey(s) === candKey) return true;
+    const ownerTokens = new Set(identityTokens(s));
+    return isTokenSubset(ownerTokens, candTokens) || isTokenSubset(candTokens, ownerTokens);
+  });
+}
+
+/**
+ * Build the per-media identity index once. Length gate applies to the
+ * stripped form: "A (World is Money & Power)" otherwise passes via paren
+ * content and matches the article "A…".
+ */
+export function buildIdentityEntries(c: DescriptionIdentityOwner): IdentityEntry[] {
+  const out: IdentityEntry[] = [];
+  for (const source of [c.name, ...c.aliases]) {
+    const tokens = identityTokens(source);
+    if (tokens.length === 0) continue;
+    if (canonicalNameKey(stripIdentityParens(source)).length < 4) continue;
+    out.push({ id: c.id, source, tokens });
+  }
+  return out;
+}
+
+/**
+ * Find another character whose canonical identity opens `text` on TOKEN
+ * boundaries — avoids raw string prefix false positives. Names/aliases of
+ * the owner's own identity are exempt via isSamePersonIdentity.
+ */
+export function findForeignDescriptionOwner(
+  owner: DescriptionIdentityOwner,
+  text: string,
+  entries: Iterable<IdentityEntry>,
+): IdentityEntry | null {
+  const headTokens = duplicateKeyTokens(text.slice(0, 80));
+  if (headTokens.length === 0) return null;
+  for (const e of entries) {
+    if (e.id === owner.id) continue;
+    if (e.tokens.length > headTokens.length) continue;
+    if (!e.tokens.every((t, i) => headTokens[i] === t)) continue;
+    if (isSamePersonIdentity(owner, e.source)) continue;
+    return e;
+  }
+  return null;
+}
+
+/**
  * Known-distinct same-name groups that must never count as duplicates:
  * Requiem's Richard×3 / Edward×2 are proven different people; Devilman's
  * Amon/Amon (Amon) is unverified single-token (never merge 1-token names

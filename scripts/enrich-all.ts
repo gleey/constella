@@ -7,7 +7,7 @@
  *  4. Name Resolution & Direct Publishing to PostgreSQL.
  *
  * Usage:
- *  npx tsx -r dotenv/config scripts/enrich-all.ts [--mediaId=<id>] [--series=<slug>] [--resume] [--only-missing-lore] [--max-llm-calls=N] [--rewrite]
+ *  npx tsx -r dotenv/config scripts/enrich-all.ts [--mediaId=<id>] [--series=<slug>] [--resume] [--only-missing-lore] [--retry-no-info] [--retry-empty] [--max-llm-calls=N] [--rewrite]
  */
 
 import fs from "node:fs";
@@ -20,7 +20,12 @@ import { fetchAltCharacterText, fetchAltCharacterRoster } from "../src/lib/alt-s
 import { parseCharacterWikitext, parsePromptWithProviders, type GeminiParsedCharacter, getLlmRequestAttempts, resetLlmRequestAttempts, setLlmAttemptLimit, getLlmTimeouts, resetLlmTimeouts, getNetworkFailures, getConsecutiveNetworkFailures, resetNetworkFailures, isNetworkAbortError } from "../src/lib/gemini";
 import { getAiProviders } from "../src/lib/ai-config";
 import dns from "node:dns/promises";
-import { resolveCharacterMatch, EXACT_TIER_RULES, canonicalNameKey } from "../src/lib/name-resolution";
+import {
+  resolveCharacterMatch,
+  EXACT_TIER_RULES,
+  buildIdentityEntries,
+  findForeignDescriptionOwner,
+} from "../src/lib/name-resolution";
 import { normalizeName } from "../src/lib/name-dedupe";
 import { acquireSyncLock, SYNC_LOCKS } from "../src/lib/sync-lock";
 import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
@@ -71,6 +76,12 @@ export function markAttemptedEmpty(anilistId: number): void {
   fs.writeFileSync(ATTEMPTED_EMPTY_FILE, JSON.stringify([...set].sort((a, b) => a - b), null, 2));
 }
 
+export function clearAttemptedEmpty(anilistId: number): void {
+  const set = loadAttemptedEmpty();
+  if (!set.delete(anilistId)) return;
+  fs.writeFileSync(ATTEMPTED_EMPTY_FILE, JSON.stringify([...set].sort((a, b) => a - b), null, 2));
+}
+
 /** P1.10: no-info is a character-level marker, not a fake description. */
 const NO_INFO_FILE = path.resolve(process.cwd(), ".enrich-no-info.json");
 function noInfoKey(anilistId: number, name: string): string { return `${anilistId}::${name.trim().toLowerCase()}`; }
@@ -82,6 +93,11 @@ function markNoInfo(anilistId: number, name: string): void {
   set.add(noInfoKey(anilistId, name));
   fs.writeFileSync(NO_INFO_FILE, JSON.stringify([...set].sort(), null, 2));
   console.log(`[NO-INFO] ${name} ditandai; dilewati run berikutnya.`);
+}
+function clearNoInfo(anilistId: number, name: string): void {
+  const set = loadNoInfo();
+  if (!set.delete(noInfoKey(anilistId, name))) return;
+  fs.writeFileSync(NO_INFO_FILE, JSON.stringify([...set].sort(), null, 2));
 }
 
 
@@ -160,6 +176,8 @@ export interface EnrichOptions {
   /** Allow replacing existing descriptions/statuses (integrity plan 2.1).
    *  Default: append-only — existing rows are never deleted. */
   rewrite?: boolean;
+  /** Retry characters previously marked [NO-INFO] (ignore the marker filter). */
+  retryNoInfo?: boolean;
 }
 
 export interface LlmBudget {
@@ -244,8 +262,25 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       const cleanName = normalizeName(c.name);
       let existing = knownChars.find((x) => x.name === cleanName);
       if (!existing) {
-        const m = resolveCharacterMatch(cleanName, knownChars);
-        if (m) existing = knownChars.find((x) => x.id === m.id);
+        // Exact-tier hits across the whole roster: >1 row means ambiguous
+        // (duplicate/alias collision). Never `character.create` a third row
+        // for an ambiguous name — the existing duplicates must be merged.
+        const exactHits = knownChars.filter((x) => {
+          const hit = resolveCharacterMatch(cleanName, [x]);
+          return hit !== null && EXACT_TIER_RULES.has(hit.rule);
+        });
+        if (exactHits.length > 1) {
+          console.warn(
+            `[ANILIST-SKIP] "${cleanName}" cocok >1 baris (${exactHits.map((x) => x.name).join(", ")}) — tidak membuat duplikat; merge dulu.`,
+          );
+          continue;
+        }
+        if (exactHits.length === 1) {
+          existing = exactHits[0];
+        } else {
+          const m = resolveCharacterMatch(cleanName, knownChars);
+          if (m) existing = knownChars.find((x) => x.id === m.id);
+        }
       }
 
       if (existing) {
@@ -345,7 +380,10 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       take: options.resume || options.onlyMissingLore ? autoLimit * 4 + 100 : autoLimit,
       select: { name: true },
     });
-    const noInfo = options.resume || options.onlyMissingLore ? loadNoInfo() : new Set<string>();
+    const noInfo =
+      (options.resume || options.onlyMissingLore) && !options.retryNoInfo
+        ? loadNoInfo()
+        : new Set<string>();
     priorityNames = candidates
       .filter((c) => !noInfo.has(noInfoKey(config.anilistId, c.name)))
       .slice(0, autoLimit)
@@ -565,24 +603,21 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
               })
             ).map((d) => d.text),
           );
-      // Canonical identity keys of every OTHER character in this media
-      // (plan 1.5): the old literal startsWith missed "Lee Yeon-Hee …"
-      // vs name "Lee Yeon Hee" because of the hyphen.
-      const otherKeys = dbCharacters
-        .filter((o) => o.id !== dbChar.id)
-        .flatMap((o) => [o.name, ...o.aliases])
-        .map((s) => canonicalNameKey(s))
-        .filter((k) => k.length >= 4);
+      // Other characters' canonical identities in this media, matched on
+      // TOKEN boundaries with same-person variants exempt (plan 1.5). The old
+      // canonicalNameKey includes-check let a short name "Thomas" match a
+      // legitimate description of "Thomas D. Shurle", "Gerard" vs "Gerard
+      // Fragarach", etc. Shared with audit-lore-coverage + background sync.
+      const identityEntries = dbCharacters.flatMap((o) => buildIdentityEntries(o));
       let saved = 0;
       for (const desc of parsed.descriptions) {
         try {
           const vFrom = Math.max(1, desc.validFrom || introduced);
           const vUntil = desc.validUntil !== null && desc.validUntil > vFrom ? desc.validUntil : null;
           if (existingTexts.has(desc.text)) continue;
-          const headKey = canonicalNameKey(desc.text.slice(0, 80));
-          const ownerKey = otherKeys.find((k) => headKey.startsWith(k));
-          if (ownerKey) {
-            console.log(`[DB] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain: ${ownerKey}).`);
+          const foreign = findForeignDescriptionOwner(dbChar, desc.text, identityEntries);
+          if (foreign) {
+            console.log(`[DB] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain: ${foreign.source}).`);
             continue;
           }
           validateTemporalBounds(vFrom, vUntil);
@@ -601,7 +636,12 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           // ignore temporal validation formatting quirk
         }
       }
-      if (saved > 0) charsGained++;
+      if (saved > 0) {
+        charsGained++;
+        // Character now has real lore: drop its stale [NO-INFO] marker so a
+        // later run does not treat it as proven-loreless.
+        clearNoInfo(config.anilistId, dbChar.name);
+      }
       console.log(`[DB] ${saved} fase deskripsi disimpan untuk ${dbChar.name}.`);
     }
 
@@ -738,6 +778,8 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   if (priorityNames.length > 0 && charsGained === 0 && okChars + failedChars > 0 && !budget.exhausted) {
     markAttemptedEmpty(config.anilistId);
     console.log(`[SKIP-EMPTY] ${config.title}: 0 deskripsi dari ${priorityNames.length} kandidat — ditandai attempted-empty.`);
+  } else if (charsGained > 0) {
+    clearAttemptedEmpty(config.anilistId);
   }
 
   console.log(
@@ -768,6 +810,10 @@ async function main() {
   const resume = args.includes("--resume");
   const onlyMissingLore = args.includes("--only-missing-lore");
   const rewrite = args.includes("--rewrite");
+  // Retry flags escape the skip markers (K4 attempted-empty + P1.10 NO-INFO)
+  // for manual/periodic re-enrichment without editing files by hand.
+  const retryNoInfo = args.includes("--retry-no-info");
+  const retryEmpty = args.includes("--retry-empty");
   const seriesArg = args.find((a) => a.startsWith("--series="));
   const seriesSlug = seriesArg ? seriesArg.split("=")[1].trim().toLowerCase() : null;
   const slugify = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -836,7 +882,7 @@ async function main() {
       if (charCount > 0 && descCount === 0) targetIds.push(String(c.anilistId));
     }
     // K4: drop media a completed pass already proved empty (F7 loop guard).
-    const attemptedEmpty = loadAttemptedEmpty();
+    const attemptedEmpty = retryEmpty ? new Set<number>() : loadAttemptedEmpty();
     const keptIds = targetIds.filter((id) => !attemptedEmpty.has(Number(id)));
     if (keptIds.length < targetIds.length) {
       console.log(`[SKIP-EMPTY] ${targetIds.length - keptIds.length} seri attempted-empty dilewati.`);
@@ -877,7 +923,15 @@ async function main() {
       if (targetId && config.anilistId !== targetId) continue;
       if (budget.exhausted) break;
       try {
-        const stats = await enrichMedia(config, { resume, onlyMissingLore, maxLlmCalls, maxLlmAttempts, budget, rewrite });
+        const stats = await enrichMedia(config, {
+          resume,
+          onlyMissingLore,
+          maxLlmCalls,
+          maxLlmAttempts,
+          budget,
+          rewrite,
+          retryNoInfo,
+        });
         totalOk += stats.ok;
         totalFailed += stats.failed;
         totalSkipped += stats.skipped;

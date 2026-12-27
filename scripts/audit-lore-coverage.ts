@@ -31,12 +31,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { prisma } from "../src/lib/prisma";
 import {
+  buildIdentityEntries,
   canonicalNameKey,
   duplicateKey,
-  duplicateKeyTokens,
+  findForeignDescriptionOwner,
   isDuplicateAllowlisted,
   isPlaceholderName,
   isSlotLikeName,
+  type IdentityEntry,
 } from "../src/lib/name-resolution";
 import { isMultiSeriesWiki } from "../src/lib/fandom";
 import { META_TEXT_DESC_PATTERN, VOLUME_SYNOPSIS_DESC_PATTERN, NO_INFO_DESC_PATTERN } from "../src/lib/gemini";
@@ -222,36 +224,16 @@ async function main() {
         tx.characterDescription.findMany({ select: { characterId: true, text: true, createdAt: true } }),
       ]);
       const charById = new Map(allChars.map((c) => [c.id, c]));
-      // Identity tokens for misattribution ONLY: parenthetical qualifiers drop
-      // ("Anak Zahard (Original)" ≡ "Anak Zahard", "Han Sooyoung (1863rd
-      // Round)" ≡ "Han Sooyoung"). duplicateKey itself keeps qualifier tokens
-      // (363 legit adaptation groups would otherwise collapse).
-      const stripParen = (s: string) => s.replace(/\([^)]*\)/g, " ");
-      const tokensOf = (s: string) => new Set(duplicateKeyTokens(stripParen(s)));
-      const identityKey = (s: string) => duplicateKey(stripParen(s));
-      const isSubset = (a: Set<string>, b: Set<string>) => a.size > 0 && [...a].every((t) => b.has(t));
-      // A3: a candidate is the SAME PERSON as the owner when their identity
-      // keys match, either token-set contains the other ("Kayden" ⊆
-      // "Kayden Break"), or the candidate string is one of the owner's aliases.
-      const samePerson = (owner: (typeof allChars)[number], candStr: string) => {
-        const candKey = identityKey(candStr);
-        const candTokens = tokensOf(candStr);
-        return [owner.name, ...owner.aliases].some((s) => {
-          if (s.toLowerCase() === candStr.toLowerCase()) return true;
-          if (candKey && identityKey(s) === candKey) return true;
-          const ownerTokens = tokensOf(s);
-          return isSubset(ownerTokens, candTokens) || isSubset(candTokens, ownerTokens);
-        });
-      };
-      const keysByMedia = new Map<string, Array<{ id: string; s: string; tokens: string[] }>>();
+      // Identity tokens for misattribution ONLY are shared with the write-time
+      // guards (enrich-all / background lore sync) via name-resolution.ts:
+      // parenthetical qualifiers drop, token-boundary prefix match, and
+      // same-person name variants ("Thomas" ⊂ "Thomas D. Shurle") are exempt.
+      const keysByMedia = new Map<string, IdentityEntry[]>();
       for (const c of allChars) {
+        const entries = buildIdentityEntries(c);
+        if (entries.length === 0) continue;
         const arr = keysByMedia.get(c.mediaId) ?? [];
-        for (const s of [c.name, ...c.aliases]) {
-          const tokens = duplicateKeyTokens(stripParen(s));
-          // Length gate on the STRIPPED form: "A (World is Money & Power)"
-          // otherwise passes via paren content and matches the article "A…".
-          if (tokens.length && canonicalNameKey(stripParen(s)).length >= 4) arr.push({ id: c.id, s, tokens });
-        }
+        arr.push(...entries);
         keysByMedia.set(c.mediaId, arr);
       }
       let misattributedNew = 0;
@@ -275,14 +257,7 @@ async function main() {
         if (!owner) continue;
         // Token-boundary prefix match: string prefix let "Leon" match a text
         // starting "Leona…", "Duri" match "During…", "Asher" match "As her…".
-        const headTokens = duplicateKeyTokens(d.text.slice(0, 80));
-        const hits = (keysByMedia.get(owner.mediaId) ?? []).filter(
-          (k) =>
-            k.id !== d.characterId &&
-            k.tokens.length <= headTokens.length &&
-            k.tokens.every((t, i) => headTokens[i] === t),
-        );
-        const hit = hits.find((h) => !samePerson(owner, h.s));
+        const hit = findForeignDescriptionOwner(owner, d.text, keysByMedia.get(owner.mediaId) ?? []);
         if (!hit) continue;
         const bucket = d.createdAt >= since ? "new" : "legacy";
         if (bucket === "new") misattributedNew++;
@@ -293,7 +268,7 @@ async function main() {
             mediaId: owner.mediaId,
             mediaTitle: mediaTitleById.get(owner.mediaId) ?? "?",
             owner: owner.name,
-            matchedName: hit.s,
+            matchedName: hit.source,
             textHead: d.text.slice(0, 80),
             createdAt: d.createdAt.toISOString(),
           });

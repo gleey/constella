@@ -10,6 +10,8 @@ import {
   resolveCharacterName,
   EXACT_TIER_RULES,
   isSlotLikeName,
+  buildIdentityEntries,
+  findForeignDescriptionOwner,
 } from "../src/lib/name-resolution";
 
 const cand = (name: string, aliases: string[] = []) => ({
@@ -89,4 +91,43 @@ test("real names are not slot-like (allowlist + ordinary)", () => {
   for (const n of ["Monster13", "BG9", "Deckman 5", "Android 18", "Orbital 7", "AR-2", "Kaijuu 10-gou", "Kim Dokja", "Lee Yeon-Hee", "Apollo"]) {
     assert.equal(isSlotLikeName(n), false, n);
   }
+});
+
+test("findForeignDescriptionOwner strips parens (batch30 Usato bug)", () => {
+  const amako = { id: "c-amako", name: "Amako", aliases: [] };
+  const usato = { id: "c-usato", name: "Usato (ウサト)", aliases: [] };
+  const entries = [amako, usato].flatMap(buildIdentityEntries);
+  const hit = findForeignDescriptionOwner(
+    amako,
+    "Usato secures Rose's permission, and Amako meets the King.",
+    entries,
+  );
+  assert.ok(hit);
+  assert.equal(hit.id, usato.id);
+  assert.equal(hit.source, "Usato (ウサト)");
+});
+
+test("findForeignDescriptionOwner respects token boundaries and same-person variants", () => {
+  const thomasFull = { id: "c-tf", name: "Thomas D. Shurle", aliases: [] };
+  const thomasShort = { id: "c-ts", name: "Thomas", aliases: [] };
+  const leon = { id: "c-leon", name: "Leon", aliases: [] };
+  const leona = { id: "c-leona", name: "Leona", aliases: [] };
+  const letterA = { id: "c-a", name: "A (World is Money & Power)", aliases: [] };
+  const entries = [thomasFull, thomasShort, leon, leona, letterA].flatMap(buildIdentityEntries);
+
+  assert.equal(
+    findForeignDescriptionOwner(thomasFull, "Thomas D. Shurle leads the guard.", entries),
+    null,
+  );
+  assert.equal(
+    findForeignDescriptionOwner(leona, "Leona walked into the room.", entries),
+    null,
+  );
+  assert.equal(
+    findForeignDescriptionOwner(leona, "A quiet morning arrived early.", entries),
+    null,
+  );
+  const realHit = findForeignDescriptionOwner(leona, "Leon defended the gate alone.", entries);
+  assert.ok(realHit);
+  assert.equal(realHit.id, leon.id);
 });
