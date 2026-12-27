@@ -175,11 +175,21 @@ async function cleanMisattributedLegacy() {
           d.text,
           entries,
         );
-        if (owner && owner.id !== ch.id) {
-          log(`  DELETE desc on ${ch.name} in "${media.title}" (${d.id}): owned by ${owner.source}`);
-          if (APPLY) await prisma.characterDescription.delete({ where: { id: d.id } });
-          removed++;
+        if (!owner || owner.id === ch.id) continue;
+        // Conservative filter: only remove when the description's own
+        // character is NOT mentioned anywhere in the text. If the text says
+        // "Kim Gong-ja resurrects Sylvia ..." on Sylvia's row, that is a
+        // valid description about Sylvia — not a misattribution.
+        const selfMentioned = buildIdentityEntries(ch).some((e) =>
+          e.tokens.some((t) => d.text.toLowerCase().includes(t.toLowerCase())),
+        );
+        if (selfMentioned) {
+          log(`  KEEP ${ch.name} in "${media.title}" — self-mentioned despite ${owner.source} opening`);
+          continue;
         }
+        log(`  DELETE desc on ${ch.name} in "${media.title}" (${d.id}): owned by ${owner.source}, self never mentioned`);
+        if (APPLY) await prisma.characterDescription.delete({ where: { id: d.id } });
+        removed++;
       }
     }
   }
