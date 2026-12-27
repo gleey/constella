@@ -144,41 +144,6 @@ Pengguna menggeser slider ke chapter N (atau membuka /media/[id]?chapter=N)
 
 ---
 
-### API Admin (CMS)
-
-| Method | Endpoint | Deskripsi |
-|---|---|---|
-| `POST` / `GET` / `DELETE` | `/api/admin/auth` | Login admin (`username`+`password` atau `token`), cek status sesi, dan logout |
-| `GET` / `POST` / `DELETE` | `/api/admin/sync` | Status daemon, trigger sinkronisasi (`mode`: `"catalog"`, `"lore"`, atau `"instant"`), dan hentikan sync aktif (`DELETE`) |
-| `GET` | `/api/admin/activity` | Riwayat log sinkronisasi persisten dari tabel `SyncLog` (query: `mode`, `limit`, `since`) |
-| `GET` | `/api/admin/console` | Tail output console server secara live dari ring buffer (query: `since`, `level`, `limit`) |
-| `GET` / `POST` | `/api/admin/health` | Audit metrik kelengkapan data katalog dan karakter (`debutUnknown`, `lastAppearanceMissing`, `debutCoverage`, `pendingDrafts`); POST membersihkan `lastAppearanceChapter` yang lebih kecil dari chapter debut |
-| `GET` / `PUT` | `/api/admin/ai-settings` | Konfigurasi rantai penyedia AI (urutan, model, status aktif, key terenkripsi; GET tidak pernah mengembalikan key plaintext) dan tuning ekstraksi |
-| `GET` / `PUT` | `/api/admin/monitor-settings` | Konfigurasi LLM Monitor batch (provider utama + 2 fallback) di `.env.monitor`; GET tidak pernah mengembalikan key plaintext |
-| `GET` | `/api/admin/tickets` | Daftar tiket laporan publik (filter `status` dan `type`) |
-| `PATCH` / `DELETE` | `/api/admin/tickets/[id]` | Ubah status tiket (`OPEN`/`IN_PROGRESS`/`DONE`) atau hapus tiket |
-| `POST` | `/api/admin/catalog-import` | Impor massal atau update rilisan *ongoing* dari AniList |
-| `GET` | `/api/admin/anilist/search?q=...` | Autocomplete pencarian seri di AniList |
-| `POST` | `/api/admin/ingest` | Ingestion manual satu seri (AniList + Fandom + AI parsing) |
-| `GET` / `PATCH` | `/api/admin/characters?mediaId=...` | Daftar karakter suatu media dan koreksi manual (nama, alias, chapter debut/`lastAppearance`, fase deskripsi/status) |
-| `GET` | `/api/admin/drafts` | Daftar draft ingestion (filter opsional `mediaId`, `status`, `q`) |
-| `GET` / `PATCH` | `/api/admin/drafts/[id]` | Detail draft dan edit `parsedJson` (batas chapter atau flag `isSensitive`) |
-| `POST` | `/api/admin/drafts/[id]/resolve` | Menyelesaikan nama `UNRESOLVED` (`map`, `create`, atau `discard`) |
-| `POST` | `/api/admin/drafts/[id]/approve` | Menyetujui draft ke tabel aktif (idempoten, menolak jika masih ada `UNRESOLVED`) |
-| `POST` | `/api/admin/drafts/[id]/reject` | Menolak draft dari antrean review |
-| `POST` | `/api/admin/drafts/bulk-review` | Proses massal draft (`approve` / `reject` / `skip`, dengan opsi `resolveUnresolved`) |
-| `GET` / `POST` | `/api/admin/relationships` | Daftar relasi aktif per media atau tambah relasi temporal baru |
-| `PATCH` / `DELETE` | `/api/admin/relationships/[id]` | Mengubah rentang chapter (`validFrom`, `validUntil`) atau sensitivitas, atau menghapus relasi |
-| `DELETE` | `/api/media/[mediaId]` | Menghapus seri beserta seluruh data karakter dan relasinya |
-| `PUT` | `/api/pages/[slug]` | Menyimpan perubahan konten halaman statis (`about`, `methodology`, `dmca`, `privacy`, `terms`) |
-
-> **Otorisasi admin:** Seluruh endpoint di atas (kecuali proses login pada `/api/admin/auth`) dilindungi oleh `src/proxy.ts` dan verifikasi tingkat handler (`requireAdmin`) yang memvalidasi `ADMIN_SECRET` melalui:
-> - Header `x-admin-token: <secret>`
-> - Header `Authorization: Bearer <secret>`
-> - Cookie `admin_token` bertanda tangan HMAC-SHA256 (diperoleh via `/admin/login`)
-
----
-
 ## Pengujian
 
 Proyek ini menyediakan 28 file test berbasis assert tanpa framework pengujian eksternal. Setiap file dapat dijalankan sendiri-sendiri:
