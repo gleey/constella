@@ -1,0 +1,199 @@
+/**
+ * Targeted lore-integrity cleanup (integrity plan §4 follow-up).
+ *
+ * Three verified defect classes, each idempotent and dry-run by default:
+ *
+ *  1. misattributedNew — batch30 wrote "Usato ..." text onto Amako/Aruku
+ *     (The Wrong Way to Use Healing Magic) because the old ownership guard
+ *     did not strip paren qualifiers from "Usato (ウサト)". Guard fixed in
+ *     326790d; this removes the 2 surviving rows.
+ *
+ *  2. webtoon phantom roster — 35 characters copied across 39 media via
+ *     bare `webtoon.fandom.com#<Page>` hub targets. These rows have NO
+ *     provenance and NO real descriptions. Fetcher guard fixed in 326790d;
+ *     this deletes the empty husk rows (and their template-only stubs).
+ *
+ *  3. misattributedLegacy — pre-guard rows where the description text names
+ *     a different character as its subject. Detected via the shared
+ *     findForeignDescriptionOwner helper; only rows whose text provably
+ *     belongs to a sibling character are removed.
+ *
+ * Usage:
+ *   npx tsx -r dotenv/config scripts/cleanup-lore-integrity.ts            # dry-run
+ *   npx tsx -r dotenv/config scripts/cleanup-lore-integrity.ts --apply    # persist
+ *   npx tsx -r dotenv/config scripts/cleanup-lore-integrity.ts --only=misattributedNew
+ */
+
+import { prisma } from "../src/lib/prisma";
+import {
+  buildIdentityEntries,
+  findForeignDescriptionOwner,
+} from "../src/lib/name-resolution";
+import { isMultiSeriesWiki, isHubWiki } from "../src/lib/fandom";
+
+const APPLY = process.argv.includes("--apply");
+const ONLY = process.argv.find((a) => a.startsWith("--only="))?.split("=")[1];
+
+const REAL_DESC_WHERE = {
+  NOT: [
+    { text: { startsWith: "[" } },
+    { text: { contains: "belum tersedia" } },
+    { text: { contains: "no information" } },
+  ],
+};
+
+function log(msg: string) {
+  console.log(`${APPLY ? "[APPLY]" : "[DRY]"} ${msg}`);
+}
+
+// ---------------------------------------------------------------------------
+// 1. misattributedNew — verified batch30 Usato rows
+// ---------------------------------------------------------------------------
+async function cleanMisattributedNew() {
+  log("=== misattributedNew: Usato text on Amako/Aruku ===");
+  const media = await prisma.media.findFirst({
+    where: { title: { contains: "Wrong Way to Use Healing Magic", mode: "insensitive" } },
+  });
+  if (!media) { log("  media not found — skip"); return; }
+
+  const chars = await prisma.character.findMany({
+    where: { mediaId: media.id, name: { in: ["Amako", "Aruku"] } },
+    include: { descriptions: true },
+  });
+  const usato = await prisma.character.findFirst({
+    where: { mediaId: media.id, name: { startsWith: "Usato" } },
+  });
+  if (!usato) { log("  Usato not found — skip"); return; }
+
+  const entries = [usato, ...chars].flatMap(buildIdentityEntries);
+  let removed = 0;
+  for (const ch of chars) {
+    for (const d of ch.descriptions) {
+      const owner = findForeignDescriptionOwner(
+        { id: ch.id, name: ch.name, aliases: ch.aliases },
+        d.text,
+        entries,
+      );
+      if (owner && owner.id === usato.id) {
+        log(`  DELETE desc on ${ch.name} (${d.id}): "${d.text.slice(0, 80)}..." (owned by Usato)`);
+        if (APPLY) await prisma.characterDescription.delete({ where: { id: d.id } });
+        removed++;
+      }
+    }
+  }
+  log(`  misattributedNew: ${removed} rows ${APPLY ? "deleted" : "would delete"}`);
+}
+
+// ---------------------------------------------------------------------------
+// 2. webtoon phantom roster — empty husks from bare hub targets
+// ---------------------------------------------------------------------------
+async function cleanWebtoonPhantomRoster() {
+  log("=== webtoon phantom roster: empty husks across unrelated media ===");
+  // Find characters that share the exact same name+imageUrl across ≥3
+  // unrelated media, have zero real descriptions, and zero provenance.
+  const candidates = await prisma.character.findMany({
+    where: {
+      descriptions: { none: REAL_DESC_WHERE },
+      sourceProvenance: { none: {} },
+      imageUrl: { not: "" },
+    },
+    select: {
+      id: true, name: true, imageUrl: true, mediaId: true,
+      media: { select: { title: true, wikiHost: true } },
+      _count: { select: { descriptions: true, sourceProvenance: true } },
+    },
+  });
+
+  // Group by (name, imageUrl) — same person copied across media.
+  const groups = new Map<string, typeof candidates>();
+  for (const c of candidates) {
+    const key = `${c.name.toLowerCase().trim()}\0${c.imageUrl}`;
+    const arr = groups.get(key) ?? [];
+    arr.push(c);
+    groups.set(key, arr);
+  }
+
+  let removed = 0;
+  let mediaAffected = new Set<string>();
+  for (const [, members] of groups) {
+    // Only groups spanning ≥3 distinct media are phantom rosters.
+    const mediaIds = new Set(members.map((m) => m.mediaId));
+    if (mediaIds.size < 3) continue;
+    // Confirm at least one member's media has a bare hub wikiHost.
+    const hasBareHub = members.some((m) => {
+      const wh = m.media.wikiHost;
+      if (!wh) return false;
+      const target = wh.replace(/\.fandom\.com$/, "");
+      return !target.includes("#") && (isHubWiki(target) || isMultiSeriesWiki(target));
+    });
+    if (!hasBareHub) continue;
+
+    for (const m of members) {
+      // Safety: never delete a row that gained real lore since the audit.
+      if (m._count.descriptions > 0) {
+        log(`  KEEP ${m.name} in "${m.media.title}" — has ${m._count.descriptions} descriptions`);
+        continue;
+      }
+      log(`  DELETE husk ${m.name} in "${m.media.title}" (${m.id})`);
+      if (APPLY) {
+        await prisma.characterDescription.deleteMany({ where: { characterId: m.id } });
+        await prisma.characterStatus.deleteMany({ where: { characterId: m.id } });
+        await prisma.factionMembership.deleteMany({ where: { characterId: m.id } });
+        await prisma.relationship.deleteMany({
+          where: { OR: [{ sourceCharacterId: m.id }, { targetCharacterId: m.id }] },
+        });
+        await prisma.characterSourceProvenance.deleteMany({ where: { characterId: m.id } });
+        await prisma.character.delete({ where: { id: m.id } });
+      }
+      removed++;
+      mediaAffected.add(m.media.title);
+    }
+  }
+  log(`  webtoon phantom: ${removed} husks across ${mediaAffected.size} media ${APPLY ? "deleted" : "would delete"}`);
+}
+
+// ---------------------------------------------------------------------------
+// 3. misattributedLegacy — description text names a sibling character
+// ---------------------------------------------------------------------------
+async function cleanMisattributedLegacy() {
+  log("=== misattributedLegacy: descriptions owned by a sibling character ===");
+  const mediaList = await prisma.media.findMany({
+    select: { id: true, title: true },
+  });
+  let removed = 0;
+  for (const media of mediaList) {
+    const chars = await prisma.character.findMany({
+      where: { mediaId: media.id },
+      include: { descriptions: { where: REAL_DESC_WHERE } },
+    });
+    if (chars.length < 2) continue;
+    const entries = chars.flatMap(buildIdentityEntries);
+    for (const ch of chars) {
+      for (const d of ch.descriptions) {
+        const owner = findForeignDescriptionOwner(
+          { id: ch.id, name: ch.name, aliases: ch.aliases },
+          d.text,
+          entries,
+        );
+        if (owner && owner.id !== ch.id) {
+          log(`  DELETE desc on ${ch.name} in "${media.title}" (${d.id}): owned by ${owner.source}`);
+          if (APPLY) await prisma.characterDescription.delete({ where: { id: d.id } });
+          removed++;
+        }
+      }
+    }
+  }
+  log(`  misattributedLegacy: ${removed} rows ${APPLY ? "deleted" : "would delete"}`);
+}
+
+// ---------------------------------------------------------------------------
+async function main() {
+  log(`Mode: ${APPLY ? "APPLY (writes to DB)" : "DRY RUN (read-only)"}`);
+  if (!ONLY || ONLY === "misattributedNew") await cleanMisattributedNew();
+  if (!ONLY || ONLY === "phantom") await cleanWebtoonPhantomRoster();
+  if (!ONLY || ONLY === "legacy") await cleanMisattributedLegacy();
+  log("Done.");
+  await prisma.$disconnect();
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });
