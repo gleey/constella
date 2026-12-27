@@ -111,8 +111,8 @@ export default function CreditsPage() {
           <Section title="Community">
             <p>
               Admins and every visitor who reports a spoiler, flags incorrect data, or suggests a
-              series — thank you. Constella is a non-commercial fan and academic research project
-              maintained by its community.
+              series — thank you. Constella is a non-commercial fan project maintained by its
+              community.
             </p>
           </Section>
 

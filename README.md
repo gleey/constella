@@ -170,7 +170,7 @@ npx tsx --test tests/*.test.ts
 
 ## Lisensi, Atribusi & Hak Cipta
 
-Proyek Skripsi Sarjana — dikembangkan oleh **Graciano Tilaar**. Hak cipta dilindungi undang-undang.
+Dikembangkan oleh **Graciano Tilaar**. Hak cipta dilindungi undang-undang.
 
 ### Atribusi Sumber Data
 

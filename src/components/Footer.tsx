@@ -141,7 +141,7 @@ export default function Footer() {
         {/* Bottom copyright notice */}
         <div className="mt-8 pt-6 border-t border-white/5 flex flex-col sm:flex-row items-center justify-between gap-4 text-slate-500 text-[11px]">
           <p>
-            &copy; {currentYear} Constella. Non-commercial fan and academic research project.
+            &copy; {currentYear} Constella. Non-commercial fan project.
           </p>
           <p className="text-center sm:text-right">
             All manhwa/manga artworks, titles, and trademarks belong to their respective creators and publishers.
