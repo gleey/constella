@@ -138,19 +138,6 @@ export default function Footer() {
           </div>
         </div>
 
-        {/* Security & Zero-Spoiler Disclaimer Banner */}
-        <div className="mt-10 p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-1.5">
-          <div className="flex items-center gap-2 text-slate-300 font-semibold text-xs">
-            <svg className="w-4 h-4 text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <span>Two-Layer Zero-Spoiler Guarantee & Content Disclaimer</span>
-          </div>
-          <p className="text-[11px] text-slate-400 leading-relaxed">
-            Data security is enforced server-side via chapter boundaries (<code className="text-indigo-300">validFrom</code> / <code className="text-indigo-300">validUntil</code>). Future spoilers are strictly excluded from API responses for past chapters. Relational edges and character bios are enriched semi-automatically with AI and reviewed by maintainers; community variations may occur.
-          </p>
-        </div>
-
         {/* Bottom copyright notice */}
         <div className="mt-8 pt-6 border-t border-white/5 flex flex-col sm:flex-row items-center justify-between gap-4 text-slate-500 text-[11px]">
           <p>
