@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { isPlausibleCharacterPageTitle, extractCharactersFromWikitext } from "../src/lib/fandom";
+import { isPlausibleCharacterPageTitle, extractCharactersFromWikitext, fetchCharacterWikitextSmart } from "../src/lib/fandom";
 
 assert.equal(isPlausibleCharacterPageTitle("Aaron", "Aaron"), true);
 assert.equal(isPlausibleCharacterPageTitle("Lancelot", "Lance"), true);
@@ -19,4 +19,22 @@ const listed = extractCharactersFromWikitext(
 );
 assert.deepEqual(listed.map((c) => c.name), ["Cheol Kim", "Real Name"]);
 
-console.log("character wiki title tests passed");
+// A series-level hub page is not a character page: accepting its synopsis
+// misattributes another series' cast (observed on Karina's Last Days).
+{
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({
+    query: { pages: [{ revisions: [{ slots: { main: { content: "==Synopsis==\nUnrelated series synopsis." } } }] }] },
+  })) as typeof fetch;
+  void (async () => {
+    try {
+      assert.equal(await fetchCharacterWikitextSmart("asurascans#The_Time_of_the_Terminally_ill_Extra", "Reaper of the Drifting Moon"), null);
+      console.log("character wiki title tests passed");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  })().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

@@ -2198,8 +2198,10 @@ export async function fetchCharacterWikitextSmart(
 ): Promise<{ title: string; wikitext: string } | null> {
   let foundTitle: string | null = null;
   let mainText: string | null = null;
+  const { pageTitle: hubPageTitle } = parseWikiTarget(wikiSubdomain);
 
   const safeFetch = async (title: string): Promise<string | null> => {
+    if (hubPageTitle) return null;
     try {
       return await fetchWikitext(wikiSubdomain, title);
     } catch {
@@ -2207,6 +2209,7 @@ export async function fetchCharacterWikitextSmart(
     }
   };
   const safeSearch = async (q: string, limit: number): Promise<string[]> => {
+    if (hubPageTitle) return [];
     try {
       return await searchPages(wikiSubdomain, q, limit);
     } catch {
