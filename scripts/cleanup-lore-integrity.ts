@@ -18,6 +18,11 @@
  *     findForeignDescriptionOwner helper; only rows whose text provably
  *     belongs to a sibling character are removed.
  *
+ *  4. hubCrossSeries — shared-wiki pages for other series imported as cast
+ *     of Karina's Last Days (asurascans#The_Time_of_the_Terminally_ill_Extra).
+ *     Guard fixed in e27a2e6; this deletes only rows whose text matches the
+ *     foreign series.
+ *
  * Usage:
  *   npx tsx -r dotenv/config scripts/cleanup-lore-integrity.ts            # dry-run
  *   npx tsx -r dotenv/config scripts/cleanup-lore-integrity.ts --apply    # persist
@@ -197,11 +202,58 @@ async function cleanMisattributedLegacy() {
 }
 
 // ---------------------------------------------------------------------------
+// 4. hubCrossSeries — foreign series pages on a shared wiki
+// ---------------------------------------------------------------------------
+const HUB_CONTAMINATION = [
+  { name: "Reincarnated Escort Warrior", evidence: "Heavenly Dragon Escort Agency" },
+  { name: "Return of the SSS-Class Ranker", evidence: "King of Violence" },
+  { name: "Ye Tian", evidence: "Your Talent is Mine" },
+  { name: "Reaper of the Drifting Moon", evidence: "Pyo Wol" },
+] as const;
+
+async function cleanHubCrossSeries() {
+  log("=== hubCrossSeries: foreign series imported as Karina's Last Days cast ===");
+  const media = await prisma.media.findFirst({
+    where: { title: "Karina's Last Days" },
+    select: { id: true, title: true, wikiHost: true },
+  });
+  if (!media) { log("  media not found — skip"); return; }
+
+  let removed = 0;
+  for (const target of HUB_CONTAMINATION) {
+    const ch = await prisma.character.findFirst({
+      where: { mediaId: media.id, name: target.name },
+      include: { descriptions: true },
+    });
+    if (!ch) continue;
+    const matches = ch.descriptions.some((d) => d.text.includes(target.evidence));
+    if (!matches) {
+      log(`  SKIP ${ch.name}: description does not contain "${target.evidence}"`);
+      continue;
+    }
+    log(`  DELETE ${ch.name} (${ch.id}) — foreign series evidence "${target.evidence}"`);
+    if (APPLY) {
+      await prisma.characterDescription.deleteMany({ where: { characterId: ch.id } });
+      await prisma.characterStatus.deleteMany({ where: { characterId: ch.id } });
+      await prisma.factionMembership.deleteMany({ where: { characterId: ch.id } });
+      await prisma.relationship.deleteMany({
+        where: { OR: [{ sourceCharacterId: ch.id }, { targetCharacterId: ch.id }] },
+      });
+      await prisma.characterSourceProvenance.deleteMany({ where: { characterId: ch.id } });
+      await prisma.character.delete({ where: { id: ch.id } });
+    }
+    removed++;
+  }
+  log(`  hubCrossSeries: ${removed} characters ${APPLY ? "deleted" : "would delete"}`);
+}
+
+// ---------------------------------------------------------------------------
 async function main() {
   log(`Mode: ${APPLY ? "APPLY (writes to DB)" : "DRY RUN (read-only)"}`);
   if (!ONLY || ONLY === "misattributedNew") await cleanMisattributedNew();
   if (!ONLY || ONLY === "phantom") await cleanWebtoonPhantomRoster();
   if (!ONLY || ONLY === "legacy") await cleanMisattributedLegacy();
+  if (!ONLY || ONLY === "hub") await cleanHubCrossSeries();
   log("Done.");
   await prisma.$disconnect();
 }
