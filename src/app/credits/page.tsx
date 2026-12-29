@@ -3,7 +3,7 @@ import Link from "next/link";
 export const metadata = {
   title: "Credits — Constella",
   description:
-    "Credits and attribution for Constella's data sources: AniList, Fandom wikis, Wikipedia, Kitsu, Jikan, MangaUpdates, and MangaDex.",
+    "Credits and attribution for Constella's data sources: AniList, Fandom wikis, Wikipedia, Kitsu, Tenrai, jikan-edge, MyAnimeList, Shikimori, MangaUpdates, and MangaDex.",
 };
 
 const extLinkCls =
@@ -96,8 +96,20 @@ export default function CreditsPage() {
                 Kitsu API
               </a>
               , the{" "}
-              <a href="https://jikan.moe" target="_blank" rel="noopener noreferrer" className={extLinkCls}>
-                Jikan API
+              <a href="https://tenrai.org" target="_blank" rel="noopener noreferrer" className={extLinkCls}>
+                Tenrai
+              </a>{" "}
+              and{" "}
+              <a href="https://jikan.lucashdo.com" target="_blank" rel="noopener noreferrer" className={extLinkCls}>
+                jikan-edge
+              </a>{" "}
+              MyAnimeList mirrors,{" "}
+              <a href="https://myanimelist.net" target="_blank" rel="noopener noreferrer" className={extLinkCls}>
+                MyAnimeList
+              </a>
+              ,{" "}
+              <a href="https://shikimori.io" target="_blank" rel="noopener noreferrer" className={extLinkCls}>
+                Shikimori
               </a>
               , and{" "}
               <a href="https://bangumi.tv" target="_blank" rel="noopener noreferrer" className={extLinkCls}>

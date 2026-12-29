@@ -42,11 +42,11 @@ async function main() {
 
   // Role guards: roster-only sources are never chapter-capable.
   assert.equal(ALT_SOURCE_META.bangumi.chapterCapable, false);
-  assert.equal(ALT_SOURCE_META.jikan.chapterCapable, false);
+  assert.equal(ALT_SOURCE_META.tenrai.chapterCapable, false);
   assert.equal(ALT_SOURCE_META.kitsu.chapterCapable, false);
   assert.equal(ALT_SOURCE_META.wikipedia.chapterCapable, true);
   assert.equal(SOURCE_CHAPTER_CAPABLE.bangumi, false);
-  assert.equal(SOURCE_LICENSES.jikan, "gray");
+  assert.equal(SOURCE_LICENSES.tenrai, "gray");
   assert.equal(SOURCE_LICENSES.fandom, "CC-BY-SA-3.0");
 
   // Endpoint (Blocker 3): POST /v0/search/subjects + filter.type=[1]; the

@@ -29,7 +29,6 @@ async function main() {
   const validSources: AltSourceName[] = [
     "wikipedia",
     "kitsu",
-    "jikan",
     "tenrai",
     "jikan-edge",
     "bangumi",

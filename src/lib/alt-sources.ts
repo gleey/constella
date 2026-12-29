@@ -799,7 +799,6 @@ export function buildKitsuCharacterText(character: KitsuCharacter, seriesTitle: 
 export type AltSourceName =
   | "wikipedia"
   | "kitsu"
-  | "jikan"
   | "tenrai"
   | "jikan-edge"
   | "bangumi"
@@ -808,10 +807,10 @@ export type AltSourceName =
 
 /**
  * Source roles (plan §2.1/2.2): only chapter-capable sources may write
- * chapter fields. Bangumi/Kitsu/Jikan/MAL/Shikimori are roster-only — Bangumi
- * character names are native-script (JP/CN), so it stays opt-in (`sources`
- * includes "bangumi" or BANGUMI_ROSTER=1) and never feeds lore text to the
- * extractor. MAL and Shikimori image lookups are also opt-in for backfill.
+ * chapter fields. Bangumi/Kitsu/Tenrai/jikan-edge/MAL/Shikimori are roster-only
+ * — Bangumi character names are native-script (JP/CN), so it stays opt-in
+ * (`sources` includes "bangumi" or BANGUMI_ROSTER=1) and never feeds lore text
+ * to the extractor. MAL/Tenrai/jikan-edge image lookups are also opt-in.
  */
 export const ALT_SOURCE_META: Record<
   AltSourceName,
@@ -820,7 +819,6 @@ export const ALT_SOURCE_META: Record<
   wikipedia: { priority: 20, chapterCapable: true, license: "CC-BY-SA-4.0" },
   bangumi: { priority: 30, chapterCapable: false, license: "gray" },
   kitsu: { priority: 40, chapterCapable: false, license: "proprietary" },
-  jikan: { priority: 50, chapterCapable: false, license: "gray" },
   tenrai: { priority: 52, chapterCapable: false, license: "gray" },
   "jikan-edge": { priority: 54, chapterCapable: false, license: "gray" },
   mal: { priority: 60, chapterCapable: false, license: "proprietary" },
@@ -1407,7 +1405,7 @@ export async function fetchShikimoriCharacterImage(
 }
 
 // ---------------------------------------------------------------------------
-// MyAnimeList JSON mirrors: Tenrai (Jikan-compatible) + jikan-edge
+// MyAnimeList JSON mirrors: Tenrai + jikan-edge
 // ---------------------------------------------------------------------------
 
 export interface MangaApiSearchResult {
@@ -1750,12 +1748,11 @@ export async function fetchAltCharacterRoster(
     }
   }
 
-  // MyAnimeList JSON mirrors (Tenrai Jikan-compatible v1, then jikan-edge).
-  // They serve the same MAL roster/images as the direct HTML provider, so use
-  // them only when MAL HTML was requested/failed (or isn't in the source list).
-  // Opt-in via sources.
+  // MyAnimeList JSON mirrors (Tenrai, then jikan-edge). They serve the same
+  // MAL roster/images as the direct HTML provider, so use them only when MAL
+  // HTML was requested/failed (or isn't in the source list). Opt-in via sources.
   const malApisRequested = opts.sources?.some(
-    (source) => source === "tenrai" || source === "jikan-edge" || source === "jikan",
+    (source) => source === "tenrai" || source === "jikan-edge",
   );
   const malHtmlSucceeded = roster.some(
     (character) => character.source === "mal" && Boolean(character.imageUrl),
@@ -1763,8 +1760,8 @@ export async function fetchAltCharacterRoster(
   if (malApisRequested && !malHtmlSucceeded) {
     try {
       const requested = opts.sources ?? [];
-      const allowTenrai = requested.includes("tenrai") || requested.includes("jikan");
-      const allowJikanEdge = requested.includes("jikan-edge") || requested.includes("jikan");
+      const allowTenrai = requested.includes("tenrai");
+      const allowJikanEdge = requested.includes("jikan-edge");
       let apiChars: MalCharacterCandidate[] = [];
       let apiSource: "tenrai" | "jikan-edge" | null = null;
       if (allowTenrai) {

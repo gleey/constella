@@ -199,13 +199,13 @@ model Ticket {
 }
 
 /// Where a character field came from (source adapters, plan Fase 1).
-/// Roster-only sources (AniList/Jikan/Kitsu/Bangumi) must never be credited
+/// Roster-only sources (AniList/Tenrai/jikan-edge/Kitsu/Bangumi) must never be credited
 /// with chapter fields — confidence "roster-only" marks exactly that.
 model CharacterSourceProvenance {
   id          String   @id @default(uuid())
   characterId String
   character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
-  source      String   // fandom | wikipedia | bangumi | kitsu | jikan | anilist | synthesis
+  source      String   // fandom | wikipedia | bangumi | kitsu | tenrai | jikan-edge | anilist | synthesis
   field       String   // roster | image | description | status | faction | relationship | debut | lastAppearance
   externalId  String?
   url         String?

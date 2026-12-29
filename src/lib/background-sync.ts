@@ -662,7 +662,7 @@ async function runCatalogSync(
         }
       }
 
-      // Secondary portrait fallback (Kitsu + Jikan/MAL) when AniList & Fandom still leave empty portraits.
+      // Secondary portrait fallback (Kitsu + MAL/Tenrai/jikan-edge) when AniList & Fandom still leave empty portraits.
       const stillMissingImage = charactersToSync.some((c, i) => {
         const ex = existingByCandIdx[i];
         return isBrokenImageUrl(c.imageUrl) && (!ex || isBrokenImageUrl(ex.imageUrl)) && !resolvedImages[i];

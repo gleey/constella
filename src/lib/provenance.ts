@@ -15,7 +15,6 @@ export type ProvenanceSource =
   | "wikipedia"
   | "bangumi"
   | "kitsu"
-  | "jikan"
   | "tenrai"
   | "jikan-edge"
   | "mal"
@@ -37,7 +36,7 @@ export type ProvenanceField =
 export type ProvenanceConfidence = "authoritative" | "corroborated" | "roster-only";
 
 const KNOWN_SOURCES: ProvenanceSource[] = [
-  "fandom", "wikipedia", "bangumi", "kitsu", "jikan", "tenrai", "jikan-edge", "mal", "shikimori", "anilist", "synthesis", "legacy",
+  "fandom", "wikipedia", "bangumi", "kitsu", "tenrai", "jikan-edge", "mal", "shikimori", "anilist", "synthesis", "legacy",
 ];
 
 /** Narrow an untrusted stored string (e.g. DraftIngestion.source) to a source. */
@@ -45,13 +44,12 @@ export function asProvenanceSource(value: string | null | undefined): Provenance
   return value && (KNOWN_SOURCES as string[]).includes(value) ? (value as ProvenanceSource) : null;
 }
 
-/** License label recorded per source. Jikan/Tenrai/jikan-edge/Bangumi are unofficial/gray. */
+/** License label recorded per source. Tenrai/jikan-edge/Bangumi are unofficial/gray. */
 export const SOURCE_LICENSES: Record<ProvenanceSource, string> = {
   fandom: "CC-BY-SA-3.0",
   wikipedia: "CC-BY-SA-4.0",
   bangumi: "gray",
   kitsu: "proprietary",
-  jikan: "gray",
   tenrai: "gray",
   "jikan-edge": "gray",
   mal: "proprietary",
@@ -70,7 +68,6 @@ export const SOURCE_CHAPTER_CAPABLE: Record<ProvenanceSource, boolean> = {
   wikipedia: true,
   bangumi: false,
   kitsu: false,
-  jikan: false,
   tenrai: false,
   "jikan-edge": false,
   mal: false,

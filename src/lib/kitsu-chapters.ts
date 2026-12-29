@@ -1,12 +1,12 @@
 /**
  * Kitsu as a live chapter-count source.
  *
- * Why Kitsu and not MangaDex/Jikan:
+ * Why Kitsu and not MangaDex/MAL mirrors:
  *   - MangaDex hangs on IPv6 from this deployment, but responds over IPv4 —
  *     it is now wired in as the MangaUpdates outage fallback (mangadex.ts),
  *     called through the same IPv4-forced transport as live-chapters.ts.
- *   - Jikan times out here, and its data is a MAL mirror — mostly a
- *     duplicate of AniList.
+ *   - Third-party MAL mirrors duplicate AniList metadata and are less reliable
+ *     for live chapter counts here.
  *   - Kitsu is already a proven source in this project (alt-sources.ts), and
  *     it exposes BOTH a `chapterCount` that is kept current for ongoing
  *     series AND a `mappings` record carrying the AniList id.

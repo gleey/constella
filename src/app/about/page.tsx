@@ -170,34 +170,34 @@ export default async function AboutPage() {
               </p>
             </div>
 
-            {/* Jikan / MyAnimeList Credit */}
+            {/* MyAnimeList / Tenrai / jikan-edge Credit */}
             <div className="p-4 rounded-xl bg-white/[0.03] border border-white/5 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-white">Jikan API (MyAnimeList)</span>
+                <span className="font-semibold text-white">MyAnimeList (Tenrai &amp; jikan-edge)</span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30">
                   Public API
                 </span>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Fallback character portraits and names when AniList, Fandom, and Kitsu have no match, sourced from MyAnimeList through the unofficial{" "}
+                Fallback character portraits and names when AniList, Fandom, and Kitsu have no match, sourced from MyAnimeList through{" "}
                 <a
-                  href="https://jikan.moe"
+                  href="https://tenrai.org"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-blue-400 hover:text-blue-300 underline underline-offset-2 font-medium"
                 >
-                  Jikan REST API
-                </a>
-                . Character data remains the property of MyAnimeList and its contributors; used under the{" "}
+                  Tenrai
+                </a>{" "}
+                and{" "}
                 <a
-                  href="https://jikan.moe/docs"
+                  href="https://jikan.lucashdo.com"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-blue-400 hover:text-blue-300 underline underline-offset-2 font-medium"
                 >
-                  Jikan terms
+                  jikan-edge
                 </a>
-                .
+                , plus opt-in MyAnimeList roster pages. Character data remains the property of MyAnimeList and its contributors.
               </p>
             </div>
 

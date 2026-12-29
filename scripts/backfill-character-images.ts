@@ -1,7 +1,7 @@
 /**
  * Backfill missing character portraits from AniList (full paginated cast),
  * Fandom Wiki (category images + per-page infobox/pageimages), the secondary
- * alt roster (Kitsu/Jikan/Wikipedia/MAL names) and per-character Shikimori
+ * alt roster (Kitsu/Wikipedia/MAL/Tenrai/jikan-edge names) and per-character Shikimori
  * exact-name lookups.
  *
  * Safe by default: dry-run unless --apply is passed. Only updates the
@@ -326,7 +326,7 @@ async function main() {
       }
     }
 
-    // Tier 3: secondary roster (Kitsu / Jikan / Wikipedia / MAL names).
+    // Tier 3: secondary roster (Kitsu / Wikipedia / MAL / Tenrai / jikan-edge).
     const stillMissing = remainingCharacters(missing, assignments);
     if (stillMissing.length > 0) {
       try {

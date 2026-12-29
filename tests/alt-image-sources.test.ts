@@ -198,7 +198,7 @@ test("new image sources are roster-only provenance with registered metadata", ()
   assert.equal(SOURCE_LICENSES["jikan-edge"], "gray");
 });
 
-test("Tenrai Jikan-compatible parsers read search and character payloads", () => {
+test("Tenrai MAL-compatible parsers read search and character payloads", () => {
   const search = parseTenraiMangaSearch({
     data: [
       {
