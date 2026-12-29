@@ -132,26 +132,19 @@ export default function FloatingPanel({
               </div>
             )}
 
-            {/* Status pill */}
+            {/* Status pill — chapter-filtered by the API, so always readable */}
             {node.status && (
               <div className="flex items-center gap-2">
                 <span className="text-xs text-slate-400 font-medium">Status:</span>
-                {node.status.isSensitive ? (
-                  <SpoilerToggle
-                    isSensitive={true}
-                    content={
-                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-300 ring-1 ring-rose-500/30">
-                        {node.status.status}
-                      </span>
-                    }
-                    placeholder="Status hidden (spoiler)"
-                    resetKey={chapter}
-                  />
-                ) : (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-300 ring-1 ring-emerald-500/30">
-                    {node.status.status}
-                  </span>
-                )}
+                <span
+                  className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                    node.status.isSensitive
+                      ? "bg-rose-500/10 text-rose-300 ring-1 ring-rose-500/30"
+                      : "bg-emerald-500/10 text-emerald-300 ring-1 ring-emerald-500/30"
+                  }`}
+                >
+                  {node.status.status}
+                </span>
               </div>
             )}
 
@@ -218,22 +211,8 @@ export default function FloatingPanel({
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                     Story so far — chapter {chapter}
                   </span>
-                  {node.description.isSensitive && (
-                    <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/30 font-semibold">
-                      Spoiler
-                    </span>
-                  )}
                 </div>
-                {node.description.isSensitive ? (
-                  <SpoilerToggle
-                    isSensitive={true}
-                    content={node.description.text}
-                    placeholder="Hidden to avoid spoilers — tap to reveal"
-                    resetKey={chapter}
-                  />
-                ) : (
-                  <p className="text-slate-200 leading-relaxed">{node.description.text}</p>
-                )}
+                <p className="text-slate-200 leading-relaxed">{node.description.text}</p>
                 {node.description.source && (
                   <p className="mt-1.5 text-[10px] text-slate-500">
                     Source:{" "}

@@ -37,33 +37,23 @@ export default function CharacterModal({ node, factions, chapter, onClose }: Pro
           </button>
         </div>
 
-        {/* Status */}
+        {/* Status — chapter-filtered by the API, so always readable */}
         {node.status && (
           <div>
             <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">
               Status
             </h3>
-            <SpoilerToggle
-              content={node.status.status}
-              isSensitive={node.status.isSensitive}
-              resetKey={chapter}
-              className="text-gray-200"
-            />
+            <p className="text-gray-200">{node.status.status}</p>
           </div>
         )}
 
-        {/* Description */}
+        {/* Description — chapter-filtered by the API, so always readable */}
         {node.description && (
           <div>
             <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">
               Description
             </h3>
-            <SpoilerToggle
-              content={node.description.text}
-              isSensitive={node.description.isSensitive}
-              resetKey={chapter}
-              className="text-gray-300 text-sm"
-            />
+            <p className="text-gray-300 text-sm">{node.description.text}</p>
           </div>
         )}
 
