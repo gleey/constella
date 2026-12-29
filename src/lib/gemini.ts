@@ -522,6 +522,10 @@ async function parseWithGoogleGenAI(
         const msg = errMsg(err);
         console.warn(`[${label}] Model ${model} attempt ${attempt} gagal: ${msg}`);
         lastErr = err;
+        if (isRegionBlockedMessage(msg)) {
+          console.warn(`[${label}] Region IP tidak didukung provider — lewati provider ini...`);
+          throw err;
+        }
         noteTimeoutIf(msg);
         noteNetworkFailure(msg);
         const timedOut = isTimeoutMessage(msg);
@@ -638,6 +642,10 @@ export async function parseWithOpenAICompatible(
         const errText = await response.text().catch(() => "");
         console.warn(`[${label}] Model ${model} gagal (${response.status}): ${errText}`);
         lastErr = new Error(`${label} API error (${response.status}) on ${model}: ${errText}`);
+        if (isRegionBlockedMessage(errText)) {
+          console.warn(`[${label}] Region IP tidak didukung provider — lewati provider ini...`);
+          throw lastErr;
+        }
         break; // next model
       }
       const data = await response.json();
@@ -683,6 +691,12 @@ let llmTimeouts = 0;
  *  races), ETIMEDOUT (raw sockets), TimeoutError (AbortSignal.timeout). */
 export function isTimeoutMessage(msg: string): boolean {
   return /timed?\s*out|ETIMEDOUT|TimeoutError/i.test(msg);
+}
+
+/** Permanent provider-region rejection (Gemini FAILED_PRECONDITION, TokenHarbor
+ *  region_blocked). Retrying other models on the same provider wastes budget. */
+export function isRegionBlockedMessage(msg: string): boolean {
+  return /User location is not supported|FAILED_PRECONDITION|region_blocked/i.test(msg);
 }
 
 export function noteTimeoutIf(msg: string): void {
@@ -876,6 +890,10 @@ export async function parsePromptWithProviders(
         // identical shape to the wikitext extraction path.
         console.warn(`[${provider.label}] Model ${model} gagal: ${msg}. Lanjut ke model/provider berikutnya...`);
         lastError = err;
+        if (isRegionBlockedMessage(msg)) {
+          console.warn(`[${provider.label}] Region IP tidak didukung provider — lewati semua model provider ini...`);
+          break;
+        }
       }
     }
   }
