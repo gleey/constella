@@ -346,15 +346,44 @@ export default function AdminPage() {
     }
   };
 
-  // Handle AI Lore Sync (Tier 2 — CONSUMES Gemini/Groq tokens)
+  // Handle AI Lore Sync (Tier 2 — CONSUMES AI tokens). Same pipeline as the
+  // CLI batch chain: append-only, NO-INFO markers, and a shared LLM budget.
   const handleStartLoreSync = async (anilistId?: number) => {
-    const scope = anilistId ? "1 series ini" : "SEMUA series (±6 karakter/series)";
-    if (!confirm(`Jalankan AI Lore Sync untuk ${scope}?\n\nIni MEMAKAN token AI (Gemini/Groq) untuk ekstrak deskripsi, status, relasi, dan faksi dari Fandom wiki.`)) {
-      return;
-    }
     setIsSyncing(true);
-    setSyncStatus("Starting AI lore sync (memakan token AI)...");
+    setSyncStatus("Mengecek antrian lore (preview, tanpa memakai token)...");
     try {
+      const previewRes = await fetch("/api/admin/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "lore", anilistId, dryRun: true }),
+      });
+      const previewData = await previewRes.json();
+      if (!previewRes.ok || !previewData.preview) {
+        setSyncStatus(`Preview gagal: ${previewData.error || "unknown error"}`);
+        return;
+      }
+      const p = previewData.preview as {
+        media: number;
+        characters: number;
+        estimatedCalls: number;
+      };
+      if (p.media === 0 || p.characters === 0) {
+        setSyncStatus("Tidak ada series/karakter pending tanpa lore nyata.");
+        return;
+      }
+      const scope = anilistId ? "1 series ini" : `${p.media} series pending`;
+      const ok = confirm(
+        `Jalankan AI Lore Sync untuk ${scope}?\n\n` +
+          `Karakter tanpa deskripsi: ${p.characters}\n` +
+          `Estimasi panggilan LLM: maks ${p.estimatedCalls} (dibatasi anggaran 500 panggilan / 600 percobaan)\n\n` +
+          `Pipeline sama dengan CLI: append-only, faksi tersimpan, karakter tanpa info ditandai NO-INFO, ` +
+          `dan run berhenti otomatis saat anggaran habis. MEMAKAN token AI.`,
+      );
+      if (!ok) {
+        setSyncStatus("AI lore sync dibatalkan.");
+        return;
+      }
+      setSyncStatus("Starting AI lore sync (memakan token AI)...");
       const res = await fetch("/api/admin/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -891,7 +920,7 @@ export default function AdminPage() {
                 onClick={() => handleStartLoreSync()}
                 disabled={isSyncing || bgStatus?.isRunning}
                 className="px-4 py-2 rounded-full bg-white/5 hover:bg-white/10 text-slate-200 text-xs sm:text-sm font-semibold ring-1 ring-white/10 transition-colors flex items-center gap-2 disabled:opacity-50"
-                title="AI-powered: ekstrak lore dari Fandom wiki via Gemini/Groq. MEMAKAN token AI."
+                title="AI-powered: pipeline sama dengan CLI (append-only, faksi, NO-INFO, budget 500 panggilan). MEMAKAN token AI."
               >
                 {bgStatus?.isRunning ? (
                   <>
