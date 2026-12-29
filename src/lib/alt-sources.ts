@@ -16,16 +16,25 @@
  */
 
 import { cacheGet, cacheSet } from "./api-cache";
-import { resolveCharacterName } from "./name-resolution";
+import { isPlaceholderName, resolveCharacterName } from "./name-resolution";
 
 const WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php";
 const KITSU_API = "https://kitsu.io/api/edge";
 const JIKAN_API = "https://api.jikan.moe/v4";
 const BANGUMI_API = "https://api.bgm.tv/v0";
+const MAL_BASE = "https://myanimelist.net";
+const SHIKIMORI_BASE = "https://shikimori.io";
 
 /** Jikan is often blocked from the production VM; stop retrying a dead host. */
 const JIKAN_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
 let jikanUnavailableUntil = 0;
+/** Scraped/unofficial hosts get the same circuit breaker on block/outage. */
+const ALT_HOST_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+let malUnavailableUntil = 0;
+let shikimoriUnavailableUntil = 0;
+/** Shikimori etiquette: <=5 rps and <=90 rpm; stay under both. */
+const SHIKIMORI_MIN_INTERVAL_MS = 700;
+let shikimoriNextAt = 0;
 
 /**
  * Fallback lookups are repeated once per character during a lore sync, so a
@@ -57,6 +66,12 @@ const KITSU_HEADERS = {
   Accept: "application/vnd.api+json",
 };
 
+const HTML_HEADERS = {
+  "User-Agent": "SpoilerFreeMap/1.0 (character-data research; +constellamap@gmail.com)",
+  Accept: "text/html,application/xhtml+xml",
+  "Accept-Language": "en-US,en;q=0.8",
+};
+
 async function fetchJson(
   url: string,
   timeoutMs = 8000,
@@ -73,6 +88,58 @@ async function fetchJson(
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+interface TextFetchResult {
+  ok: boolean;
+  status: number;
+  text: string;
+}
+
+async function fetchText(
+  url: string,
+  timeoutMs = 10000,
+  headers: Record<string, string> = HTML_HEADERS,
+): Promise<TextFetchResult> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { headers, signal: controller.signal });
+    const text = await res.text();
+    return { ok: res.ok, status: res.status, text };
+  } catch {
+    return { ok: false, status: 0, text: "" };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/** Network error, block, rate limit, or 5xx should stop hammering a host. */
+function isHostFailure(status: number): boolean {
+  return status === 0 || status === 403 || status === 429 || status >= 500;
+}
+
+async function paceShikimori(): Promise<void> {
+  const now = Date.now();
+  const wait = Math.max(0, shikimoriNextAt - now);
+  shikimoriNextAt = now + wait + SHIKIMORI_MIN_INTERVAL_MS;
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&");
+}
+
+function stripHtmlTags(input: string): string {
+  return decodeHtmlEntities(input.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
 /** Normalize a title for fuzzy comparison (lowercase, ASCII, alphanumeric). */
@@ -725,13 +792,20 @@ export function buildKitsuCharacterText(character: KitsuCharacter, seriesTitle: 
 // Unified fallback resolver
 // ---------------------------------------------------------------------------
 
-export type AltSourceName = "wikipedia" | "kitsu" | "jikan" | "bangumi";
+export type AltSourceName =
+  | "wikipedia"
+  | "kitsu"
+  | "jikan"
+  | "bangumi"
+  | "mal"
+  | "shikimori";
 
 /**
  * Source roles (plan §2.1/2.2): only chapter-capable sources may write
- * chapter fields. Bangumi/Kitsu/Jikan are roster-only — Bangumi character
- * names are native-script (JP/CN), so it stays opt-in (`sources` includes
- * "bangumi" or BANGUMI_ROSTER=1) and never feeds lore text to the extractor.
+ * chapter fields. Bangumi/Kitsu/Jikan/MAL/Shikimori are roster-only — Bangumi
+ * character names are native-script (JP/CN), so it stays opt-in (`sources`
+ * includes "bangumi" or BANGUMI_ROSTER=1) and never feeds lore text to the
+ * extractor. MAL and Shikimori image lookups are also opt-in for backfill.
  */
 export const ALT_SOURCE_META: Record<
   AltSourceName,
@@ -741,6 +815,8 @@ export const ALT_SOURCE_META: Record<
   bangumi: { priority: 30, chapterCapable: false, license: "gray" },
   kitsu: { priority: 40, chapterCapable: false, license: "proprietary" },
   jikan: { priority: 50, chapterCapable: false, license: "gray" },
+  mal: { priority: 60, chapterCapable: false, license: "proprietary" },
+  shikimori: { priority: 70, chapterCapable: false, license: "gray" },
 };
 
 export interface AltCharacterSource {
@@ -945,6 +1021,383 @@ export async function fetchBangumiCharacterRoster(
   return results;
 }
 
+// ---------------------------------------------------------------------------
+// MyAnimeList (roster-only, opt-in, direct HTML)
+// ---------------------------------------------------------------------------
+
+export interface MalMangaSearchResult {
+  id: string;
+  slug: string;
+  title: string;
+}
+
+export interface MalCharacterCandidate {
+  name: string;
+  aliases: string[];
+  imageUrl: string;
+  externalId: string;
+}
+
+function decodeMalSlug(slug: string): string {
+  try {
+    return decodeURIComponent(slug).replace(/_/g, " ");
+  } catch {
+    return slug.replace(/_/g, " ");
+  }
+}
+
+/** Pure parser for /manga.php search result pages. */
+export function parseMalMangaSearchResults(html: string): MalMangaSearchResult[] {
+  const out: MalMangaSearchResult[] = [];
+  const seen = new Set<string>();
+  const anchorRe =
+    /<a\b[^>]*href="(?:https?:\/\/myanimelist\.net)?\/manga\/(\d+)\/([^"#?\/]+)[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = anchorRe.exec(html))) {
+    const [, id, slug, inner] = match;
+    const title = stripHtmlTags(inner);
+    if (!id || !slug || !title || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, slug, title });
+  }
+  return out;
+}
+
+/** Pick only an exact or strong title match from MAL search results. */
+export function pickMalMangaSearchResult(
+  results: MalMangaSearchResult[],
+  titles: string[],
+): MalMangaSearchResult | null {
+  const forms = titles.map((t) => t?.trim()).filter((t): t is string => Boolean(t));
+  if (forms.length === 0) return null;
+  const namesOf = (result: MalMangaSearchResult) =>
+    [result.title, decodeMalSlug(result.slug)].filter(Boolean);
+  const exact = results.find((result) =>
+    namesOf(result).some((name) => forms.some((form) => normTitle(form) === normTitle(name))),
+  );
+  if (exact) return exact;
+  return (
+    results.find((result) =>
+      namesOf(result).some((name) =>
+        forms.some((form) => isStrongTitleMatch(form, name)),
+      ),
+    ) ?? null
+  );
+}
+
+function extractHtmlAttr(tag: string, name: string): string {
+  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i");
+  const match = tag.match(re);
+  return match ? (match[1] ?? match[2] ?? "") : "";
+}
+
+/** MAL stores portraits as lazy 42x62 crop URLs; convert to the full image. */
+function normalizeMalImageUrl(raw: string): string {
+  let url = raw.trim();
+  if (!url) return "";
+  if (url.startsWith("//")) url = `https:${url}`;
+  if (!/^https:\/\/cdn\.myanimelist\.net\//i.test(url)) return "";
+  if (!/\/images\/characters\//i.test(url)) return "";
+  if (/questionmark|default|placeholder/i.test(url)) return "";
+  return url.replace(/\/r\/\d+x\d+\//i, "/").replace(/[?#].*$/, "");
+}
+
+function splitMalCharacterName(raw: string): { name: string; aliases: string[] } {
+  if (!raw.includes(",")) return { name: raw, aliases: [] };
+  const parts = raw.split(",").map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 2) return { name: raw, aliases: [] };
+  const [last, ...rest] = parts;
+  const display = `${rest.join(" ")} ${last}`.trim();
+  return display && display !== raw ? { name: display, aliases: [raw] } : { name: raw, aliases: [] };
+}
+
+/** Pure parser for /manga/{id}/{slug}/characters pages. */
+export function parseMalCharacterRoster(
+  html: string,
+  maxResults = 300,
+): MalCharacterCandidate[] {
+  const out: MalCharacterCandidate[] = [];
+  const seen = new Set<string>();
+  const blockRe =
+    /<table\b[^>]*\bclass\s*=\s*"[^"]*js-manga-character-table[^"]*"[^>]*>([\s\S]*?)<\/table>/gi;
+  let block: RegExpExecArray | null;
+  while (out.length < maxResults && (block = blockRe.exec(html))) {
+    const inner = block[1] ?? "";
+    const nameMatch = inner.match(
+      /<h3\b[^>]*\bclass\s*=\s*"[^"]*h3_character_name[^"]*"[^>]*>([\s\S]*?)<\/h3>/i,
+    );
+    if (!nameMatch) continue;
+    const rawName = stripHtmlTags(nameMatch[1] ?? "");
+    if (!rawName || isPlaceholderName(rawName)) continue;
+
+    const imgTag = inner.match(/<img\b[^>]*>/i)?.[0] ?? "";
+    const srcset = extractHtmlAttr(imgTag, "data-srcset");
+    const firstSrcset = srcset.split(",")[0]?.trim().split(/\s+/)[0] ?? "";
+    const imageUrl = [
+      extractHtmlAttr(imgTag, "data-src"),
+      firstSrcset,
+      extractHtmlAttr(imgTag, "src"),
+    ]
+      .map(normalizeMalImageUrl)
+      .find((url): url is string => Boolean(url));
+    if (!imageUrl) continue;
+
+    const { name, aliases } = splitMalCharacterName(rawName);
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const idMatch = inner.match(/\/character\/(\d+)(?:\/|"|\?)/);
+    out.push({
+      name,
+      aliases,
+      imageUrl,
+      externalId: idMatch?.[1] ?? "",
+    });
+  }
+  return out;
+}
+
+/** Fetch a MAL manga character roster (2 HTML requests per matched title). */
+export async function fetchMalCharacterRoster(
+  seriesTitle: string,
+  synonyms: string[] = [],
+  maxResults = 300,
+): Promise<MalCharacterCandidate[]> {
+  const cacheKey = `alt:mal-chars:${normTitle(seriesTitle)}`;
+  const hit = cacheGet<MalCharacterCandidate[]>(cacheKey);
+  if (hit) return hit;
+  if (Date.now() < malUnavailableUntil) return [];
+
+  const titles = [seriesTitle, ...synonyms]
+    .filter((t) => t?.trim().length >= 3)
+    .slice(0, 3);
+  let results: MalCharacterCandidate[] = [];
+  let hadHostFailure = false;
+  for (const title of titles) {
+    const searchUrl = `${MAL_BASE}/manga.php?q=${encodeURIComponent(title)}&cat=manga`;
+    const search = await fetchText(searchUrl);
+    if (!search.ok) {
+      if (isHostFailure(search.status)) {
+        malUnavailableUntil = Date.now() + ALT_HOST_FAILURE_COOLDOWN_MS;
+        hadHostFailure = true;
+        break;
+      }
+      continue;
+    }
+    const picked = pickMalMangaSearchResult(
+      parseMalMangaSearchResults(search.text),
+      titles,
+    );
+    if (!picked) continue;
+    const charsUrl = `${MAL_BASE}/manga/${picked.id}/${picked.slug}/characters`;
+    const page = await fetchText(charsUrl);
+    if (!page.ok) {
+      if (isHostFailure(page.status)) {
+        malUnavailableUntil = Date.now() + ALT_HOST_FAILURE_COOLDOWN_MS;
+        hadHostFailure = true;
+        break;
+      }
+      continue;
+    }
+    results = parseMalCharacterRoster(page.text, maxResults);
+    if (results.length > 0) break;
+  }
+  if (!hadHostFailure) cacheSet(cacheKey, results, ALT_CACHE_TTL);
+  return results;
+}
+
+// ---------------------------------------------------------------------------
+// Shikimori (per-character portrait lookup, roster-only)
+// ---------------------------------------------------------------------------
+
+export interface ShikimoriCharacterCandidate {
+  id: string;
+  name: string;
+  russian: string;
+  imageUrl: string;
+}
+
+export interface ShikimoriRelation {
+  name?: unknown;
+  russian?: unknown;
+}
+
+export interface ShikimoriCharacterImage {
+  imageUrl: string;
+  externalId: string;
+  name: string;
+}
+
+function normalizeShikimoriImageUrl(raw: unknown): string {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  const value = raw.trim();
+  if (value.includes("/assets/globals/") || /missing_(original|preview|x96|x48)/i.test(value)) {
+    return "";
+  }
+  if (/^https?:\/\//i.test(value)) return value;
+  return `${SHIKIMORI_BASE}${value.startsWith("/") ? "" : "/"}${value}`;
+}
+
+/** Pure parser for GET /api/characters/search payloads. */
+export function parseShikimoriCharacters(json: unknown): ShikimoriCharacterCandidate[] {
+  if (!Array.isArray(json)) return [];
+  const out: ShikimoriCharacterCandidate[] = [];
+  for (const item of json) {
+    if (!item || typeof item !== "object") continue;
+    const c = item as {
+      id?: unknown;
+      name?: unknown;
+      russian?: unknown;
+      image?: { original?: unknown };
+    };
+    const name = typeof c.name === "string" ? c.name.trim() : "";
+    const imageUrl = normalizeShikimoriImageUrl(c.image?.original);
+    if (!name || !imageUrl || isPlaceholderName(name)) continue;
+    if (typeof c.id !== "number" && typeof c.id !== "string") continue;
+    out.push({
+      id: String(c.id),
+      name,
+      russian: typeof c.russian === "string" ? c.russian.trim() : "",
+      imageUrl,
+    });
+  }
+  return out;
+}
+
+/** Exact-tier exact/alias/token-set match against a Shikimori search response. */
+export function matchShikimoriCharacters(
+  candidates: ShikimoriCharacterCandidate[],
+  characterForms: string[],
+): ShikimoriCharacterCandidate[] {
+  const forms = characterForms.map((form) => form.trim()).filter(Boolean);
+  if (forms.length === 0) return [];
+  const matched: ShikimoriCharacterCandidate[] = [];
+  for (const candidate of candidates) {
+    const pool = [
+      {
+        id: candidate.id,
+        name: candidate.name,
+        aliases: candidate.russian ? [candidate.russian] : [],
+      },
+    ];
+    if (forms.some((form) => resolveCharacterName(form, pool) !== null)) {
+      matched.push(candidate);
+    }
+  }
+  return matched;
+}
+
+/** True when a Shikimori character's manga/anime relations include the series. */
+export function shikimoriRelationsMatchSeries(
+  relations: ShikimoriRelation[],
+  seriesTitles: string[],
+): boolean {
+  const forms = seriesTitles.map((title) => normTitle(title)).filter(Boolean);
+  if (forms.length === 0) return false;
+  return relations.some((relation) => {
+    if (!relation || typeof relation !== "object") return false;
+    return [relation.name, relation.russian]
+      .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+      .some((relationName) => {
+        if (isNonLatin(relationName)) {
+          return seriesTitles.some(
+            (title) => title.trim().toLowerCase() === relationName.trim().toLowerCase(),
+          );
+        }
+        const normalized = normTitle(relationName);
+        return (
+          Boolean(normalized) &&
+          forms.some((form) => form === normalized || isStrongTitleMatch(form, normalized))
+        );
+      });
+  });
+}
+
+async function fetchShikimoriJson(path: string): Promise<unknown | null> {
+  await paceShikimori();
+  return fetchJson(`${SHIKIMORI_BASE}${path}`, 9000, REQUEST_HEADERS);
+}
+
+/**
+ * Find a portrait for one character by exact name/alias search, then verify
+ * the series relation when the API knows it. Ambiguous duplicates are rejected.
+ */
+export async function fetchShikimoriCharacterImage(
+  characterName: string,
+  aliases: string[] = [],
+  seriesTitles: string[] = [],
+): Promise<ShikimoriCharacterImage | null> {
+  const allForms = [characterName, ...aliases]
+    .map((form) => form.trim())
+    .filter((form, index, arr) => form.length >= 2 && arr.indexOf(form) === index);
+  const queries = allForms.slice(0, 2);
+  if (queries.length === 0) return null;
+
+  const cacheKey = `alt:shikimori-img:${normTitle(seriesTitles[0] ?? "")}:${queries[0].toLowerCase()}`;
+  const cachedHit = cacheGet<ShikimoriCharacterImage>(cacheKey);
+  if (cachedHit) return cachedHit;
+  if (Date.now() < shikimoriUnavailableUntil) return null;
+
+  for (const query of queries) {
+    const json = await fetchShikimoriJson(
+      `/api/characters/search?search=${encodeURIComponent(query)}&limit=5`,
+    );
+    if (json === null) {
+      shikimoriUnavailableUntil = Date.now() + ALT_HOST_FAILURE_COOLDOWN_MS;
+      return null;
+    }
+    const matched = matchShikimoriCharacters(parseShikimoriCharacters(json), allForms);
+    if (matched.length === 0) continue;
+
+    const checked: Array<{
+      candidate: ShikimoriCharacterCandidate;
+      relationMatch: boolean;
+      relations: ShikimoriRelation[];
+    }> = [];
+    for (const candidate of matched.slice(0, 5)) {
+      const detailJson = await fetchShikimoriJson(`/api/characters/${candidate.id}`);
+      if (detailJson === null) {
+        shikimoriUnavailableUntil = Date.now() + ALT_HOST_FAILURE_COOLDOWN_MS;
+        return null;
+      }
+      const detail = detailJson as {
+        mangas?: ShikimoriRelation[];
+        animes?: ShikimoriRelation[];
+      };
+      const relations = [
+        ...(Array.isArray(detail.mangas) ? detail.mangas : []),
+        ...(Array.isArray(detail.animes) ? detail.animes : []),
+      ];
+      checked.push({
+        candidate,
+        relations,
+        relationMatch: shikimoriRelationsMatchSeries(relations, seriesTitles),
+      });
+    }
+
+    let chosen: ShikimoriCharacterCandidate | null = null;
+    if (checked.length === 1) {
+      const only = checked[0];
+      // Known relations must include this series; empty relation data is allowed
+      // (several valid Shikimori entries lack linked works).
+      if (only.relations.length === 0 || only.relationMatch) chosen = only.candidate;
+    } else {
+      const bySeries = checked.filter((entry) => entry.relationMatch);
+      if (bySeries.length === 1) chosen = bySeries[0].candidate;
+    }
+    if (chosen) {
+      const result = {
+        imageUrl: chosen.imageUrl,
+        externalId: chosen.id,
+        name: chosen.name,
+      };
+      cacheSet(cacheKey, result, ALT_CACHE_TTL);
+      return result;
+    }
+  }
+  return null;
+}
+
 /**
  * List the characters a fallback source knows about for a series, so the catalog
  * can be populated even when no Fandom wiki exists.
@@ -1002,7 +1455,10 @@ export async function fetchAltCharacterRoster(
         const matchedId = resolveCharacterName(c.name, candidates);
         if (matchedId !== null) {
           const existing = roster[Number(matchedId)];
-          if (!existing.imageUrl) existing.imageUrl = c.imageUrl;
+          if (!existing.imageUrl) {
+            existing.imageUrl = c.imageUrl;
+            existing.source = "kitsu";
+          }
           existing.aliases = [...new Set([...existing.aliases, ...c.aliases, c.name])].filter((name) => name !== existing.name);
         } else if (roster.length < maxResults) {
           push(c.name, c.aliases, c.imageUrl, "kitsu");
@@ -1056,13 +1512,42 @@ export async function fetchAltCharacterRoster(
       const matchedId = resolveCharacterName(c.name, candidates);
       if (matchedId !== null) {
         const existing = roster[Number(matchedId)];
-        if (!existing.imageUrl) existing.imageUrl = c.imageUrl;
+        if (!existing.imageUrl) {
+          existing.imageUrl = c.imageUrl;
+          existing.source = "jikan";
+        }
       } else if (roster.length < maxResults) {
         push(c.name, [], c.imageUrl, "jikan");
       }
     }
   } catch {
     // Return whatever we have.
+  }
+
+  // MyAnimeList: opt-in HTML roster (search + characters page). Fill-only,
+  // exact title pick, never used for lore/chapter data.
+  if (opts.sources?.includes("mal") || process.env.MAL_ROSTER === "1") {
+    try {
+      const malChars = await fetchMalCharacterRoster(seriesTitle, synonyms, maxResults);
+      for (const c of malChars) {
+        const candidates = roster.map((character, index) => ({ ...character, id: String(index) }));
+        const matchedId = resolveCharacterName(c.name, candidates);
+        if (matchedId !== null) {
+          const existing = roster[Number(matchedId)];
+          if (!existing.imageUrl) {
+            existing.imageUrl = c.imageUrl;
+            existing.source = "mal";
+          }
+          existing.aliases = [...new Set([...existing.aliases, ...c.aliases])].filter(
+            (name) => name !== existing.name,
+          );
+        } else if (roster.length < maxResults) {
+          push(c.name, c.aliases, c.imageUrl, "mal");
+        }
+      }
+    } catch {
+      // Return whatever we have.
+    }
   }
 
   // Bangumi: opt-in only (native-script names; roster/image fill, never lore
@@ -1081,7 +1566,10 @@ export async function fetchAltCharacterRoster(
         const matchedId = resolveCharacterName(c.name, candidates);
         if (matchedId !== null) {
           const existing = roster[Number(matchedId)];
-          if (!existing.imageUrl) existing.imageUrl = c.imageUrl;
+          if (!existing.imageUrl) {
+            existing.imageUrl = c.imageUrl;
+            existing.source = "bangumi";
+          }
         } else if (allowNew && roster.length < maxResults) {
           push(c.name, [], c.imageUrl, "bangumi");
         }

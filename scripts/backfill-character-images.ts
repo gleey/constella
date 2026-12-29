@@ -1,7 +1,8 @@
 /**
  * Backfill missing character portraits from AniList (full paginated cast),
- * Fandom Wiki (category images + per-page infobox/pageimages) and the
- * secondary alt roster (Kitsu/Jikan/Wikipedia names).
+ * Fandom Wiki (category images + per-page infobox/pageimages), the secondary
+ * alt roster (Kitsu/Jikan/Wikipedia/MAL names) and per-character Shikimori
+ * exact-name lookups.
  *
  * Safe by default: dry-run unless --apply is passed. Only updates the
  * imageUrl of characters whose current image is missing/broken; never touches
@@ -14,6 +15,7 @@
  *     --media VALUE        title substring, anilistId or media UUID
  *     --char-limit N       max missing characters per media (default 0 = all)
  *     --concurrency N      parallel Fandom page lookups per media (default 3, max 8)
+ *     --shikimori-limit N  max Shikimori lookups per media (default 30, 0 = off)
  */
 
 import { prisma } from "../src/lib/prisma";
@@ -25,7 +27,10 @@ import {
   wikiHostToTarget,
   type FandomCharacterSummary,
 } from "../src/lib/fandom";
-import { fetchAltCharacterRoster } from "../src/lib/alt-sources";
+import {
+  fetchAltCharacterRoster,
+  fetchShikimoriCharacterImage,
+} from "../src/lib/alt-sources";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import { matchCharacterImages } from "../src/lib/image-backfill";
 import { recordProvenance, type ProvenanceSource } from "../src/lib/provenance";
@@ -38,6 +43,7 @@ interface BackfillOptions {
   media: string | null;
   charLimit: number;
   concurrency: number;
+  shikimoriLimit: number;
 }
 
 interface Assignment {
@@ -50,6 +56,7 @@ interface SeriesStats {
   fandomCategory: number;
   fandomPage: number;
   alt: number;
+  shikimori: number;
 }
 
 function getArg(args: string[], name: string): string | undefined {
@@ -64,6 +71,7 @@ function parseOptions(): BackfillOptions {
   const limitRaw = Number(getArg(args, "limit") ?? 25);
   const charLimitRaw = Number(getArg(args, "char-limit") ?? 0);
   const concurrencyRaw = Number(getArg(args, "concurrency") ?? 3);
+  const shikimoriLimitRaw = Number(getArg(args, "shikimori-limit") ?? 30);
   return {
     apply: args.includes("--apply"),
     limit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.floor(limitRaw) : 25,
@@ -72,6 +80,10 @@ function parseOptions(): BackfillOptions {
     concurrency: Number.isFinite(concurrencyRaw)
       ? Math.min(8, Math.max(1, Math.floor(concurrencyRaw)))
       : 3,
+    shikimoriLimit:
+      Number.isFinite(shikimoriLimitRaw) && shikimoriLimitRaw >= 0
+        ? Math.floor(shikimoriLimitRaw)
+        : 30,
   };
 }
 
@@ -189,6 +201,7 @@ async function main() {
     fandomCategory: 0,
     fandomPage: 0,
     alt: 0,
+    shikimori: 0,
   };
   let attemptedCharacters = 0;
   let resolvedCharacters = 0;
@@ -202,7 +215,13 @@ async function main() {
     const missing = options.charLimit > 0 ? allMissing.slice(0, options.charLimit) : allMissing;
     attemptedCharacters += missing.length;
     const assignments = new Map<string, Assignment>();
-    const stats: SeriesStats = { anilist: 0, fandomCategory: 0, fandomPage: 0, alt: 0 };
+    const stats: SeriesStats = {
+      anilist: 0,
+      fandomCategory: 0,
+      fandomPage: 0,
+      alt: 0,
+      shikimori: 0,
+    };
     const assign = (characterId: string, imageUrl: string, source: ProvenanceSource) => {
       if (assignments.has(characterId)) return;
       assignments.set(characterId, { imageUrl, source });
@@ -307,7 +326,7 @@ async function main() {
       }
     }
 
-    // Tier 3: secondary roster (Kitsu / Jikan / Wikipedia names).
+    // Tier 3: secondary roster (Kitsu / Jikan / Wikipedia / MAL names).
     const stillMissing = remainingCharacters(missing, assignments);
     if (stillMissing.length > 0) {
       try {
@@ -316,7 +335,7 @@ async function main() {
           titleForms,
           media.type === "MANHWA" ? "MANHWA" : "MANGA",
           300,
-          { mediaCharCount: media.characters.length },
+          { mediaCharCount: media.characters.length, sources: ["mal"] },
         );
         const withImage = altRoster.filter(
           (entry) => entry.imageUrl && !isBrokenImageUrl(entry.imageUrl),
@@ -341,12 +360,35 @@ async function main() {
       }
     }
 
+    // Tier 4: Shikimori exact-name portrait lookup, bounded per media and
+    // series-relation checked inside the helper.
+    const shikimoriMissing = remainingCharacters(missing, assignments);
+    if (shikimoriMissing.length > 0 && options.shikimoriLimit > 0) {
+      const lookedUp = shikimoriMissing.slice(0, options.shikimoriLimit);
+      for (const character of lookedUp) {
+        try {
+          const hit = await fetchShikimoriCharacterImage(
+            character.name,
+            character.aliases,
+            titleForms,
+          );
+          if (hit && !isBrokenImageUrl(hit.imageUrl)) {
+            assign(character.id, hit.imageUrl, "shikimori");
+            stats.shikimori++;
+          }
+        } catch {
+          // Skip this character; keep processing the rest.
+        }
+      }
+    }
+
     const resolved = Array.from(assignments.entries());
     resolvedCharacters += resolved.length;
     totals.anilist += stats.anilist;
     totals.fandomCategory += stats.fandomCategory;
     totals.fandomPage += stats.fandomPage;
     totals.alt += stats.alt;
+    totals.shikimori += stats.shikimori;
 
     const byId = new Map(missing.map((character) => [character.id, character]));
     for (const [characterId, assignment] of resolved) {
@@ -369,7 +411,7 @@ async function main() {
       }
     }
     console.log(
-      `  → resolved ${resolved.length}/${missing.length}: anilist=${stats.anilist} fandomCategory=${stats.fandomCategory} fandomPage=${stats.fandomPage} alt=${stats.alt}${options.apply ? " (applied)" : " (dry-run)"}`,
+      `  → resolved ${resolved.length}/${missing.length}: anilist=${stats.anilist} fandomCategory=${stats.fandomCategory} fandomPage=${stats.fandomPage} alt=${stats.alt} shikimori=${stats.shikimori}${options.apply ? " (applied)" : " (dry-run)"}`,
     );
 
     // Bound undici's per-origin client pool on the small production VM.
@@ -382,7 +424,7 @@ async function main() {
     `Media diproses: ${selected.length}, karakter diperiksa: ${attemptedCharacters}, dapat foto: ${resolvedCharacters}, masih kosong: ${unresolved}`,
   );
   console.log(
-    `Sumber: anilist=${totals.anilist}, fandomCategory=${totals.fandomCategory}, fandomPage=${totals.fandomPage}, alt=${totals.alt}`,
+    `Sumber: anilist=${totals.anilist}, fandomCategory=${totals.fandomCategory}, fandomPage=${totals.fandomPage}, alt=${totals.alt}, shikimori=${totals.shikimori}`,
   );
   if (failedSeries > 0) console.log(`DB update gagal: ${failedSeries}`);
   if (!options.apply) {

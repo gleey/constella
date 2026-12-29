@@ -16,6 +16,8 @@ export type ProvenanceSource =
   | "bangumi"
   | "kitsu"
   | "jikan"
+  | "mal"
+  | "shikimori"
   | "anilist"
   | "synthesis"
   | "legacy";
@@ -33,7 +35,7 @@ export type ProvenanceField =
 export type ProvenanceConfidence = "authoritative" | "corroborated" | "roster-only";
 
 const KNOWN_SOURCES: ProvenanceSource[] = [
-  "fandom", "wikipedia", "bangumi", "kitsu", "jikan", "anilist", "synthesis", "legacy",
+  "fandom", "wikipedia", "bangumi", "kitsu", "jikan", "mal", "shikimori", "anilist", "synthesis", "legacy",
 ];
 
 /** Narrow an untrusted stored string (e.g. DraftIngestion.source) to a source. */
@@ -48,6 +50,8 @@ export const SOURCE_LICENSES: Record<ProvenanceSource, string> = {
   bangumi: "gray",
   kitsu: "proprietary",
   jikan: "gray",
+  mal: "proprietary",
+  shikimori: "gray",
   anilist: "proprietary",
   synthesis: "proprietary",
   legacy: "unknown",
@@ -63,6 +67,8 @@ export const SOURCE_CHAPTER_CAPABLE: Record<ProvenanceSource, boolean> = {
   bangumi: false,
   kitsu: false,
   jikan: false,
+  mal: false,
+  shikimori: false,
   anilist: false,
   synthesis: false,
   legacy: false,
