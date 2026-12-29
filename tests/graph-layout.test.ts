@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import cytoscape from "cytoscape";
-import { layoutChapterGraph } from "../src/lib/graph-layout";
+import { graphFocusNodes, layoutChapterGraph } from "../src/lib/graph-layout";
 import { parseDebutFromWikitext, parseInfoboxRelations } from "../src/lib/fandom";
 
 const cy = cytoscape({ headless: true, elements: [
@@ -16,6 +16,11 @@ layoutChapterGraph(cy, "a");
 assert.notDeepEqual(cy.getElementById("b").position(), before);
 assert.deepEqual(cy.getElementById("a").position(), { x: 0, y: 0 });
 assert.ok(cy.nodes("[?isCharacter]").every((node) => { const p = node.nodes().first().position(); return Number.isFinite(p.x) && Number.isFinite(p.y); }));
+assert.deepEqual(
+  graphFocusNodes(cy).map((node) => node.id()).sort(),
+  ["a", "b", "c"],
+);
+assert.equal(graphFocusNodes(cy, true).length, 4);
 cy.destroy();
 assert.equal(parseDebutFromWikitext("{{Character\n|manhwa =\n[[Chapter 3]]\n|novel = Chapter 1\n}}"), 3);
 assert.equal(parseDebutFromWikitext("|first appearance = [[Chapter_12|12]]\n|age=20"), 12);

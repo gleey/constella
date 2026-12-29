@@ -5,7 +5,7 @@ import cytoscape, { type Core } from "cytoscape";
 import type { GraphResponse, GraphFaction, GraphNode } from "@/lib/types";
 import { relationCategory, relationCategoryColor, relationViewFor } from "@/lib/relations";
 import { edgeBend } from "@/lib/edge-routing";
-import { layoutChapterGraph } from "@/lib/graph-layout";
+import { graphFocusNodes, layoutChapterGraph } from "@/lib/graph-layout";
 
 interface Props {
   data: GraphResponse;
@@ -38,10 +38,10 @@ function factionColorMap(factions: GraphFaction[]) {
   return m;
 }
 
-/** Fit ke karakter saja (bukan bubble faksi) dan pusatkan ke protagonist. */
-function fitGraph(cy: Core) {
-  const characters = cy.nodes("[?isCharacter]");
-  if (characters.length) cy.fit(characters, 70);
+/** Frame connected characters by default; includeIsolated is the Overview fit. */
+function fitGraph(cy: Core, includeIsolated = false) {
+  const targets = graphFocusNodes(cy, includeIsolated);
+  if (targets.length) cy.fit(targets, 70);
   cy.zoom(Math.min(1.15, cy.zoom()));
 }
 
@@ -681,7 +681,7 @@ export default function GraphCanvas({
   const handleZoomOut = () => cyRef.current?.zoom(cyRef.current.zoom() * 0.8);
   const handleFit = () => {
     if (!cyRef.current) return;
-    fitGraph(cyRef.current);
+    fitGraph(cyRef.current, true);
   };
 
   return (

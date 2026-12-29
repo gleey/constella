@@ -1,4 +1,17 @@
-import type { Core } from "cytoscape";
+import type { Core, NodeCollection } from "cytoscape";
+
+/**
+ * Characters the initial viewport should frame. When the chapter has any
+ * connected characters, frame only those so isolated cast parked in the grid
+ * doesn't shrink the relation network to a corner. Fall back to all characters
+ * when no relation exists yet. Pass includeIsolated for the explicit overview.
+ */
+export function graphFocusNodes(cy: Core, includeIsolated = false): NodeCollection {
+  const characters = cy.nodes("[?isCharacter]");
+  if (includeIsolated) return characters;
+  const connected = characters.filter((node) => node.degree(false) > 0);
+  return connected.length ? connected : characters;
+}
 
 /** Recompute from the active chapter's edges; keep isolated cast outside the network. */
 export function layoutChapterGraph(cy: Core, protagonistId: string | null): void {
