@@ -23,6 +23,10 @@ const KITSU_API = "https://kitsu.io/api/edge";
 const JIKAN_API = "https://api.jikan.moe/v4";
 const BANGUMI_API = "https://api.bgm.tv/v0";
 
+/** Jikan is often blocked from the production VM; stop retrying a dead host. */
+const JIKAN_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+let jikanUnavailableUntil = 0;
+
 /**
  * Fallback lookups are repeated once per character during a lore sync, so a
  * single series would otherwise re-download the same article or Kitsu roster
@@ -1015,27 +1019,37 @@ export async function fetchAltCharacterRoster(
     let jikanChars = cacheGet<Array<{ name: string; imageUrl: string }>>(cacheKey);
     if (!jikanChars) {
       jikanChars = [];
-      for (const title of [seriesTitle, ...synonyms].filter((t) => t.trim().length >= 3).slice(0, 2)) {
-        const searchJson = (await fetchJson(`${JIKAN_API}/manga?q=${encodeURIComponent(title)}&limit=5`, 8000)) as {
-          data?: Array<{ mal_id?: number; title?: string; title_english?: string }>;
-        } | null;
-        const match = (searchJson?.data ?? []).find((m) =>
-          [m.title, m.title_english].some((t) => t && normTitle(t) === normTitle(title))
-        ) ?? searchJson?.data?.[0];
-        if (!match?.mal_id) continue;
-        const charsJson = (await fetchJson(`${JIKAN_API}/manga/${match.mal_id}/characters`, 8000)) as {
-          data?: Array<{ character?: { name?: string; images?: { webp?: { image_url?: string }; jpg?: { image_url?: string } } } }>;
-        } | null;
-        for (const item of charsJson?.data ?? []) {
-          const rawName = item.character?.name?.trim();
-          if (!rawName) continue;
-          const displayName = rawName.includes(",") ? rawName.split(",").map((s) => s.trim()).reverse().join(" ") : rawName;
-          const img = item.character?.images?.webp?.image_url || item.character?.images?.jpg?.image_url || "";
-          if (img && !img.includes("questionmark")) jikanChars.push({ name: displayName, imageUrl: img });
+      if (Date.now() >= jikanUnavailableUntil) {
+        for (const title of [seriesTitle, ...synonyms].filter((t) => t.trim().length >= 3).slice(0, 2)) {
+          const searchJson = (await fetchJson(`${JIKAN_API}/manga?q=${encodeURIComponent(title)}&limit=5`, 8000)) as {
+            data?: Array<{ mal_id?: number; title?: string; title_english?: string }>;
+          } | null;
+          if (!searchJson) {
+            jikanUnavailableUntil = Date.now() + JIKAN_FAILURE_COOLDOWN_MS;
+            break;
+          }
+          const match = (searchJson.data ?? []).find((m) =>
+            [m.title, m.title_english].some((t) => t && normTitle(t) === normTitle(title))
+          ) ?? searchJson.data?.[0];
+          if (!match?.mal_id) continue;
+          const charsJson = (await fetchJson(`${JIKAN_API}/manga/${match.mal_id}/characters`, 8000)) as {
+            data?: Array<{ character?: { name?: string; images?: { webp?: { image_url?: string }; jpg?: { image_url?: string } } } }>;
+          } | null;
+          if (!charsJson) {
+            jikanUnavailableUntil = Date.now() + JIKAN_FAILURE_COOLDOWN_MS;
+            break;
+          }
+          for (const item of charsJson.data ?? []) {
+            const rawName = item.character?.name?.trim();
+            if (!rawName) continue;
+            const displayName = rawName.includes(",") ? rawName.split(",").map((s) => s.trim()).reverse().join(" ") : rawName;
+            const img = item.character?.images?.webp?.image_url || item.character?.images?.jpg?.image_url || "";
+            if (img && !img.includes("questionmark")) jikanChars.push({ name: displayName, imageUrl: img });
+          }
+          if (jikanChars.length > 0) break;
         }
-        if (jikanChars.length > 0) break;
+        cacheSet(cacheKey, jikanChars, ALT_CACHE_TTL);
       }
-      cacheSet(cacheKey, jikanChars, ALT_CACHE_TTL);
     }
     for (const c of jikanChars) {
       const candidates = roster.map((character, index) => ({ ...character, id: String(index) }));

@@ -69,14 +69,37 @@ interface AniListMedia {
     }[];
   };
   characters?: {
-    edges: {
-      role?: string;
-      node: {
-        id: number;
-        name: { full: string; native?: string | null; alternative?: string[]; alternativeSpoiler?: string[] };
-        image: { large: string; medium?: string | null };
-      };
-    }[];
+    edges: AniListCharacterEdge[];
+  };
+}
+
+interface AniListCharacterEdge {
+  role?: string;
+  node: {
+    id: number;
+    name: { full: string; native?: string | null; alternative?: string[]; alternativeSpoiler?: string[] };
+    image: { large?: string | null; medium?: string | null };
+  };
+}
+
+function toCharacterDetail(edge: AniListCharacterEdge): CharacterDetail {
+  const c = edge.node;
+  const aliasSet = new Set<string>();
+  if (c.name.native) aliasSet.add(c.name.native);
+  (c.name.alternative || []).forEach((a) => a && aliasSet.add(a.trim()));
+  (c.name.alternativeSpoiler || []).forEach((a) => a && aliasSet.add(a.trim()));
+
+  // Ignore default silhouette placeholder image from AniList
+  const rawImg = c.image.large || c.image.medium || "";
+  const validImg = rawImg.includes("default.jpg") ? "" : rawImg;
+
+  return {
+    anilistId: c.id,
+    name: c.name.full,
+    nativeName: c.name.native || null,
+    aliases: Array.from(aliasSet),
+    imageUrl: validImg,
+    role: edge.role || "SUPPORTING",
   };
 }
 
@@ -421,28 +444,118 @@ export async function fetchMediaDetail(anilistId: number): Promise<MediaDetail> 
         coverImage: e.node.coverImage?.large || "",
         relationType: e.relationType as "PREQUEL" | "SEQUEL",
       })),
-    characters: edges.map((edge) => {
-      const c = edge.node;
-      const aliasSet = new Set<string>();
-      if (c.name.native) aliasSet.add(c.name.native);
-      (c.name.alternative || []).forEach((a) => a && aliasSet.add(a.trim()));
-      (c.name.alternativeSpoiler || []).forEach((a) => a && aliasSet.add(a.trim()));
-
-      // Ignore default silhouette placeholder image from AniList
-      const rawImg = c.image.large || c.image.medium || "";
-      const validImg = rawImg.includes("default.jpg") ? "" : rawImg;
-
-      return {
-        anilistId: c.id,
-        name: c.name.full,
-        nativeName: c.name.native || null,
-        aliases: Array.from(aliasSet),
-        imageUrl: validImg,
-        role: edge.role || "SUPPORTING",
-      };
-    }),
+    characters: edges.map(toCharacterDetail),
   };
 
   cacheSet(cacheKey, result, ANILIST_CACHE_TTL);
   return result;
+}
+
+
+const CHARACTERS_PAGE_QUERY = `
+query ($id: Int, $page: Int, $perPage: Int) {
+  Media(id: $id) {
+    title { romaji english native }
+    synonyms
+    characters(page: $page, perPage: $perPage, sort: [ROLE, RELEVANCE]) {
+      pageInfo { currentPage lastPage hasNextPage }
+      edges {
+        role
+        node {
+          id
+          name { full native alternative alternativeSpoiler }
+          image { large medium }
+        }
+      }
+    }
+  }
+}`;
+
+export interface AniListCharactersPage {
+  characters: CharacterDetail[];
+  hasNextPage: boolean;
+  lastPage: number;
+  titleForms: string[];
+}
+
+/**
+ * Fetch one page of a media's AniList character roster.
+ * AniList caps this connection at 25 nodes per page, while `fetchMediaDetail`
+ * only reads the first page. Backfills that need the whole cast paginate here.
+ */
+export async function fetchMediaCharactersPage(
+  anilistId: number,
+  page = 1,
+  perPage = 25,
+): Promise<AniListCharactersPage> {
+  const cacheKey = `anilist:charpage:${anilistId}:${page}:${perPage}`;
+  const cached = cacheGet<AniListCharactersPage>(cacheKey);
+  if (cached) return cached;
+
+  const data = await gql<{
+    Media: {
+      title: { romaji: string; english: string | null; native: string | null };
+      synonyms?: string[] | null;
+      characters?: {
+        pageInfo?: { hasNextPage?: boolean; lastPage?: number };
+        edges?: AniListCharacterEdge[];
+      };
+    };
+  }>(CHARACTERS_PAGE_QUERY, { id: anilistId, page, perPage });
+
+  const media = data.Media;
+  const characters = (media.characters?.edges || []).map(toCharacterDetail);
+  const result: AniListCharactersPage = {
+    characters,
+    hasNextPage: Boolean(media.characters?.pageInfo?.hasNextPage),
+    lastPage: media.characters?.pageInfo?.lastPage || page,
+    titleForms: mediaTitleForms({
+      title: media.title.english ?? media.title.romaji,
+      romajiTitle: media.title.romaji,
+      englishTitle: media.title.english,
+      synonyms: media.synonyms || [],
+    }),
+  };
+  cacheSet(cacheKey, result, ANILIST_CACHE_TTL);
+  return result;
+}
+
+export interface AllMediaCharacters {
+  characters: CharacterDetail[];
+  titleForms: string[];
+  pagesFetched: number;
+  truncated: boolean;
+}
+
+/**
+ * Walk all AniList character pages for a media. Stops on the last page, an
+ * empty page, or `maxPages` (guards against malformed pageInfo loops).
+ */
+export async function fetchAllMediaCharacters(
+  anilistId: number,
+  opts: { maxPages?: number } = {},
+): Promise<AllMediaCharacters> {
+  const maxPages = Math.max(1, opts.maxPages ?? 20);
+  const byId = new Map<number, CharacterDetail>();
+  const titleForms: string[] = [];
+  let pagesFetched = 0;
+  let truncated = false;
+
+  for (let page = 1; page <= maxPages; page++) {
+    const res = await fetchMediaCharactersPage(anilistId, page);
+    pagesFetched++;
+    if (page === 1) titleForms.push(...res.titleForms);
+    for (const c of res.characters) {
+      if (!byId.has(c.anilistId)) byId.set(c.anilistId, c);
+    }
+    if (!res.hasNextPage || res.characters.length === 0) break;
+    if (page === maxPages) truncated = true;
+  }
+
+  return {
+    characters: Array.from(byId.values()),
+    titleForms,
+    pagesFetched,
+    truncated,
+  };
 }
