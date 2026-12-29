@@ -122,6 +122,73 @@ async function main() {
     globalThis.fetch = realFetch;
   }
 
+  // Hard daily cap (429 daily_cap) must fail over immediately instead of
+  // sleeping/retrying the capped model three times per character.
+  const realFetchDaily = globalThis.fetch;
+  const realSetTimeout = globalThis.setTimeout;
+  let cappedCalls = 0;
+  let fallbackCalls = 0;
+  let sleepCalls = 0;
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void) => {
+    sleepCalls++;
+    fn();
+    return 0;
+  }) as unknown as typeof setTimeout;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+    if (body.model === "capped-model") {
+      cappedCalls++;
+      return new Response(
+        JSON.stringify({
+          code: "daily_cap",
+          message: "Per-user daily cap of $0.50 reached; resets at UTC midnight",
+          error: { message: "Per-user daily cap of $0.50 reached; resets at UTC midnight" },
+        }),
+        { status: 429, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    fallbackCalls++;
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                introducedAtChapter: 1,
+                descriptions: [
+                  { text: "Fallback model lore.", validFrom: 1, validUntil: null, isSensitive: false },
+                ],
+                statuses: [],
+                relationships: [],
+                factions: [],
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+  try {
+    const dailyResult = await parseWithOpenAICompatible(
+      "https://example.invalid/v1",
+      "test-key",
+      ["capped-model", "good-model"],
+      "Sung Jinwoo",
+      "prompt",
+      179,
+      "Test",
+      DEFAULT_EXTRACTION_SETTINGS,
+    );
+    assert.equal(cappedCalls, 1, "daily_cap model must not be retried");
+    assert.equal(fallbackCalls, 1, "fallback model must be used once");
+    assert.equal(sleepCalls, 0, "daily_cap must not sleep/retry");
+    assert.equal(dailyResult.descriptions[0].text, "Fallback model lore.");
+  } finally {
+    globalThis.fetch = realFetchDaily;
+    globalThis.setTimeout = realSetTimeout;
+  }
+
   // Nested phases flattened: phase-as-description/status, child arrays with
   // inherited bounds, own bounds win over inherited ones.
   const nested = normalizeGeminiOutput(

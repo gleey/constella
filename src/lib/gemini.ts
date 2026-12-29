@@ -618,8 +618,17 @@ export async function parseWithOpenAICompatible(
         break; // network error → next model
       }
       if (response.status === 429) {
-        const errJson = await response.json().catch(() => ({}));
-        const waitMatch = (errJson as { error?: { message?: string } })?.error?.message?.match(/in (\d+(?:\.\d+)?s)/);
+        const errText = await response.text().catch(() => "");
+        let errJson: { error?: { message?: string } } = {};
+        try {
+          errJson = JSON.parse(errText) as { error?: { message?: string } };
+        } catch {}
+        lastErr = new Error(`${label} API error (429) on ${model}: ${errText}`);
+        if (/daily[_ ]cap|resets at UTC midnight/i.test(errText)) {
+          console.warn(`[${label}] Kuota harian ${model} habis — lanjut ke model/provider berikutnya...`);
+          break;
+        }
+        const waitMatch = errJson.error?.message?.match(/in (\d+(?:\.\d+)?s)/);
         const waitSec = waitMatch ? Math.ceil(parseFloat(waitMatch[1])) + 2 : 15;
         console.log(`[${label}] Rate-limited pada ${model}. Menunggu ${waitSec} detik (attempt ${attempt}/3)...`);
         await new Promise((r) => setTimeout(r, waitSec * 1000));
