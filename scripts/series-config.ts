@@ -161,9 +161,16 @@ async function fetchAniListSynonyms(ids: number[]): Promise<Map<number, string[]
  * Bangun konfigurasi untuk SEMUA media di database (atau satu target jika targetAnilistId diberikan).
  * Seri baru otomatis ikut: subdomain wiki Fandom di-resolve dari judul + sinonim AniList.
  */
-export async function buildSeriesConfigs(targetAnilistId?: number | null): Promise<SeriesMapping[]> {
+export async function buildSeriesConfigs(
+  targetAnilistId?: number | null,
+  anilistIds?: number[],
+): Promise<SeriesMapping[]> {
   const medias = await prisma.media.findMany({
-    where: targetAnilistId ? { anilistId: targetAnilistId } : undefined,
+    where: targetAnilistId
+      ? { anilistId: targetAnilistId }
+      : anilistIds
+        ? { anilistId: { in: anilistIds } }
+        : undefined,
     orderBy: { createdAt: "asc" },
   });
 

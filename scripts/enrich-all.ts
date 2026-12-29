@@ -178,6 +178,12 @@ export interface EnrichOptions {
   rewrite?: boolean;
   /** Retry characters previously marked [NO-INFO] (ignore the marker filter). */
   retryNoInfo?: boolean;
+  /** Optional log sink (admin web run captures pipeline output). */
+  log?: (message: string) => void;
+  /** Called when a character starts processing (admin progress UI). */
+  onCharacter?: (name: string) => void;
+  /** Cooperative cancellation, checked between characters. */
+  isCancelled?: () => boolean;
 }
 
 export interface LlmBudget {
@@ -202,23 +208,26 @@ export function consumeBudget(budget: LlmBudget, maxLlmCalls?: number): boolean 
 }
 
 export async function enrichMedia(config: SeriesMapping, options: EnrichOptions = {}) {
+  const log = options.log ?? ((msg: string) => console.log(msg));
+  const warn = options.log ?? ((msg: string) => console.warn(msg));
+  const logError = options.log ?? ((msg: string) => console.error(msg));
   const budget = options.budget ?? { calls: 0, attempts: 0, exhausted: false };
   const budgetStart = budget.calls;
   const budgetAttemptsStart = budget.attempts ?? 0;
   if (budget.exhausted) {
-    console.log(`[BUDGET] Anggaran LLM habis — lewati ${config.title}. Lanjutkan dengan --resume.`);
+    log(`[BUDGET] Anggaran LLM habis — lewati ${config.title}. Lanjutkan dengan --resume.`);
     return { ok: 0, failed: 0, skipped: 0, charsGained: 0 };
   }
-  console.log(`\n======================================================`);
-  console.log(`[ENRICH] Memulai seri: ${config.title} (AniList: ${config.anilistId})`);
-  console.log(`======================================================`);
+  log(`\n======================================================`);
+  log(`[ENRICH] Memulai seri: ${config.title} (AniList: ${config.anilistId})`);
+  log(`======================================================`);
 
   const media = await prisma.media.findUnique({
     where: { anilistId: config.anilistId },
   });
 
   if (!media) {
-    console.warn(`[WARN] Media ${config.title} belum ada di database. Lewati.`);
+    warn(`[WARN] Media ${config.title} belum ada di database. Lewati.`);
     return { ok: 0, failed: 0, skipped: 0, charsGained: 0 };
   }
 
@@ -229,7 +238,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       where: { character: { mediaId: media.id }, ...realDescWhere },
     });
     if (descCount > 0) {
-      console.log(`[ONLY-MISSING-LORE] ${config.title} sudah punya ${descCount} deskripsi nyata — lewati.`);
+      log(`[ONLY-MISSING-LORE] ${config.title} sudah punya ${descCount} deskripsi nyata — lewati.`);
       return { ok: 0, failed: 0, skipped: 0, charsGained: 0 };
     }
   }
@@ -247,10 +256,10 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   // ponytail: hoisted only so the alt-roster fallback can pass title synonyms (plan 3.2).
   let anilistSynonyms: string[] = [];
   try {
-    console.log(`[AniList] Mengambil daftar karakter resmi...`);
+    log(`[AniList] Mengambil daftar karakter resmi...`);
     const anilistDetail = await fetchMediaDetail(config.anilistId);
     anilistSynonyms = anilistDetail.synonyms ?? [];
-    console.log(`[AniList] Ditemukan ${anilistDetail.characters.length} karakter.`);
+    log(`[AniList] Ditemukan ${anilistDetail.characters.length} karakter.`);
 
     // Upsert all characters from AniList to ensure images and aliases are accurate.
     // Names are normalized first: AniList returns e.g. "Noritoshi  Kamo" /
@@ -270,7 +279,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           return hit !== null && EXACT_TIER_RULES.has(hit.rule);
         });
         if (exactHits.length > 1) {
-          console.warn(
+          warn(
             `[ANILIST-SKIP] "${cleanName}" cocok >1 baris (${exactHits.map((x) => x.name).join(", ")}) — tidak membuat duplikat; merge dulu.`,
           );
           continue;
@@ -308,7 +317,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[AniList-WARN] Gagal mengambil karakter AniList (${msg}). Melanjutkan dengan karakter di database.`);
+    warn(`[AniList-WARN] Gagal mengambil karakter AniList (${msg}). Melanjutkan dengan karakter di database.`);
   }
 
   // Reload all characters in media
@@ -329,7 +338,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         { sources: ["bangumi"], mediaCharCount: dbCharacters.length },
       );
       if (altRoster.length > 0) {
-        console.log(`[Sumber Alt] Menemukan ${altRoster.length} karakter untuk ${media.title}.`);
+        log(`[Sumber Alt] Menemukan ${altRoster.length} karakter untuk ${media.title}.`);
         for (const rc of altRoster) {
           const created = await prisma.character.create({
             data: {
@@ -347,11 +356,11 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         dbCharacters = await prisma.character.findMany({ where: { mediaId: media.id } });
       }
     } catch (err) {
-      console.warn(`[WARN] Gagal mengambil roster alternatif: ${(err as Error).message}`);
+      warn(`[WARN] Gagal mengambil roster alternatif: ${(err as Error).message}`);
     }
   }
 
-  console.log(`[DB] Total ${dbCharacters.length} karakter terdaftar di DB untuk ${media.title}.`);
+  log(`[DB] Total ${dbCharacters.length} karakter terdaftar di DB untuk ${media.title}.`);
 
   const allNamesList = dbCharacters.map((c) => c.name);
 
@@ -388,7 +397,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       .filter((c) => !noInfo.has(noInfoKey(config.anilistId, c.name)))
       .slice(0, autoLimit)
       .map((c) => c.name);
-    console.log(`[AUTO] Seri "${media.title}" tanpa override → auto-pilih ${priorityNames.length} karakter untuk pengayaan.`);
+    log(`[AUTO] Seri "${media.title}" tanpa override → auto-pilih ${priorityNames.length} karakter untuk pengayaan.`);
   }
   let okChars = 0;
   let failedChars = 0;
@@ -398,7 +407,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     if (budget.exhausted) return true;
     // Global counter across the whole run (options.budget, created in main).
     if (consumeBudget(budget, options.maxLlmCalls)) {
-      console.log(`[BUDGET] --max-llm-calls=${options.maxLlmCalls} tercapai (global). Hentikan run; lanjutkan dengan --resume.`);
+      log(`[BUDGET] --max-llm-calls=${options.maxLlmCalls} tercapai (global). Hentikan run; lanjutkan dengan --resume.`);
       return true;
     }
     return false;
@@ -417,14 +426,16 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   };
 
   for (const charName of priorityNames) {
-    console.log(`\n--- Memproses Karakter: ${charName} (${config.title}) ---`);
+    if (options.isCancelled?.()) break;
+    options.onCharacter?.(charName);
+    log(`\n--- Memproses Karakter: ${charName} (${config.title}) ---`);
     // Resolve ONCE against the full roster (integrity plan 1.4). The old
     // per-row `find(resolveCharacterName(name, [c]))` was first-match-wins:
     // a fuzzy hit on an earlier row beat the exact row further down, so
     // lore landed on the wrong character (37% of sampled batch rows).
     const match = resolveCharacterMatch(charName, dbCharacters);
     if (!match || !EXACT_TIER_RULES.has(match.rule)) {
-      console.log(
+      log(
         match
           ? `[SKIP-FUZZY] ${charName} hanya cocok fuzzy (${match.rule}) — tidak menulis lore.`
           : `[SKIP-AMBIGUOUS] ${charName} tidak cocok persis/kosong di roster (0 atau >1 kandidat).`,
@@ -435,7 +446,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     const dbChar = dbCharacters.find((c) => c.id === match.id)!;
 
     if (!dbChar) {
-      console.log(`[SKIP] Karakter ${charName} tidak ditemukan di database.`);
+      log(`[SKIP] Karakter ${charName} tidak ditemukan di database.`);
       skippedChars++;
       continue;
     }
@@ -446,7 +457,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         where: { characterId: dbChar.id, ...realDescWhere },
       });
       if (existing > 0) {
-        console.log(`[RESUME-SKIP] ${dbChar.name} sudah punya ${existing} deskripsi nyata.`);
+        log(`[RESUME-SKIP] ${dbChar.name} sudah punya ${existing} deskripsi nyata.`);
         skippedChars++;
         continue;
       }
@@ -466,7 +477,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
 
     // A. Try fetching real Fandom wikitext
     try {
-      console.log(`[Fandom] Mencari wikitext di ${config.fandomWiki}.fandom.com...`);
+      log(`[Fandom] Mencari wikitext di ${config.fandomWiki}.fandom.com...`);
       const wikiRes = await fetchCharacterWikitextSmart(
         config.fandomWiki,
         charName,
@@ -492,8 +503,8 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
       if (wikiRes && wikiRes.wikitext.length > 500) {
         if (overBudget()) break;
         const cleaned = cleanWikitextForLLM(wikiRes.wikitext, 12000);
-        console.log(`[Fandom] Menemukan wikitext untuk "${wikiRes.title}" (${wikiRes.wikitext.length} chars, dibersihkan jadi ${cleaned.length} chars).`);
-        console.log(`[Ekstraksi] Mengekstrak data temporal via rantai provider (provider nyata di log attempt)...`);
+        log(`[Fandom] Menemukan wikitext untuk "${wikiRes.title}" (${wikiRes.wikitext.length} chars, dibersihkan jadi ${cleaned.length} chars).`);
+        log(`[Ekstraksi] Mengekstrak data temporal via rantai provider (provider nyata di log attempt)...`);
         parsed = await parseCharacterWikitext(
           cleaned,
           dbChar.name,
@@ -502,12 +513,12 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         );
         if (parsed) loreSource = "fandom";
       } else {
-        console.log(`[Fandom] Wikitext untuk ${charName} tidak ditemukan atau terlalu pendek.`);
+        log(`[Fandom] Wikitext untuk ${charName} tidak ditemukan atau terlalu pendek.`);
       }
     } catch (err: unknown) {
       if (isNetworkAbortError(err)) throw err;
       const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[WARN] Gagal mengambil/memproses Fandom wikitext untuk ${charName}: ${msg}`);
+      warn(`[WARN] Gagal mengambil/memproses Fandom wikitext untuk ${charName}: ${msg}`);
     }
 
     // A2. Fallback sources (Wikipedia / Kitsu) when there is no Fandom wiki or
@@ -524,7 +535,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         if (alt && alt.text.length >= 200) {
           if (overBudget()) break;
           const cleaned = cleanWikitextForLLM(alt.text, 12000);
-          console.log(`[Sumber Alt] ${alt.attribution} → ${cleaned.length} chars.`);
+          log(`[Sumber Alt] ${alt.attribution} → ${cleaned.length} chars.`);
           parsed = await parseCharacterWikitext(
             cleaned,
             dbChar.name,
@@ -535,7 +546,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         }
       } catch (err) {
         if (isNetworkAbortError(err)) throw err;
-        console.warn(`[WARN] Sumber alternatif gagal untuk ${charName}: ${(err as Error).message}`);
+        warn(`[WARN] Sumber alternatif gagal untuk ${charName}: ${(err as Error).message}`);
       }
     }
 
@@ -543,13 +554,13 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     if (!parsed) {
       if (overBudget()) break;
       try {
-        console.log(`[Ekstraksi] Menggunakan ekstraksi lore terarah (sintesis) untuk ${charName}...`);
+        log(`[Ekstraksi] Menggunakan ekstraksi lore terarah (sintesis) untuk ${charName}...`);
         parsed = await synthesizeLoreViaGemini(charName, media.title, media.totalChapters, allNamesList);
         loreSource = "synthesis";
       } catch (err: unknown) {
         if (isNetworkAbortError(err)) throw err;
         const msg = err instanceof Error ? err.message : String(err);
-        console.error(`[FAIL] Gagal sintesis lore untuk ${charName}: ${msg}`);
+        logError(`[FAIL] Gagal sintesis lore untuk ${charName}: ${msg}`);
         failedChars++;
         tallyAttempts();
         continue;
@@ -557,7 +568,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
     }
 
     if (!parsed) {
-      console.error(`[FAIL] Tidak ada lore ter-parse untuk ${charName} (${media.title}).`);
+      logError(`[FAIL] Tidak ada lore ter-parse untuk ${charName} (${media.title}).`);
       failedChars++;
       tallyAttempts();
       continue;
@@ -617,7 +628,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           if (existingTexts.has(desc.text)) continue;
           const foreign = findForeignDescriptionOwner(dbChar, desc.text, identityEntries);
           if (foreign) {
-            console.log(`[DB] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain: ${foreign.source}).`);
+            log(`[DB] Deskripsi ${dbChar.name} dibuang (teks milik karakter lain: ${foreign.source}).`);
             continue;
           }
           validateTemporalBounds(vFrom, vUntil);
@@ -642,7 +653,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         // later run does not treat it as proven-loreless.
         clearNoInfo(config.anilistId, dbChar.name);
       }
-      console.log(`[DB] ${saved} fase deskripsi disimpan untuk ${dbChar.name}.`);
+      log(`[DB] ${saved} fase deskripsi disimpan untuk ${dbChar.name}.`);
     }
 
     // E. Upsert Statuses (append-only unless --rewrite, plan 2.1/2.2)
@@ -672,7 +683,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           await recordProvenance(dbChar.id, loreSource, "status");
         } catch {}
       }
-      console.log(`[DB] ${parsed.statuses.length} status disimpan untuk ${dbChar.name}.`);
+      log(`[DB] ${parsed.statuses.length} status disimpan untuk ${dbChar.name}.`);
     }
 
     // F. Upsert Factions
@@ -763,7 +774,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
           relCount++;
         } catch {}
       }
-      console.log(`[DB] ${relCount} relasi tersambung disimpan untuk ${dbChar.name}.`);
+      log(`[DB] ${relCount} relasi tersambung disimpan untuk ${dbChar.name}.`);
     }
 
     okChars++;
@@ -775,14 +786,20 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
   // K4: a completed pass over real candidates that gained nothing (empty
   // wikitext + synthesis returned 0 phases) must not loop every batch.
   // Budget exhaustion mid-series is not evidence of emptiness — skip then.
-  if (priorityNames.length > 0 && charsGained === 0 && okChars + failedChars > 0 && !budget.exhausted) {
+  if (
+    priorityNames.length > 0 &&
+    charsGained === 0 &&
+    okChars + failedChars > 0 &&
+    !budget.exhausted &&
+    !options.isCancelled?.()
+  ) {
     markAttemptedEmpty(config.anilistId);
-    console.log(`[SKIP-EMPTY] ${config.title}: 0 deskripsi dari ${priorityNames.length} kandidat — ditandai attempted-empty.`);
+    log(`[SKIP-EMPTY] ${config.title}: 0 deskripsi dari ${priorityNames.length} kandidat — ditandai attempted-empty.`);
   } else if (charsGained > 0) {
     clearAttemptedEmpty(config.anilistId);
   }
 
-  console.log(
+  log(
     `[DONE] ${config.title}: ok=${okChars} failed=${failedChars} skipped=${skippedChars} charsGained=${charsGained} llmCalls=${budget.calls - budgetStart} llmAttempts=${(budget.attempts ?? 0) - budgetAttemptsStart}`,
   );
   try {
