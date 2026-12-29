@@ -20,21 +20,32 @@ import { isPlaceholderName, resolveCharacterName } from "./name-resolution";
 
 const WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php";
 const KITSU_API = "https://kitsu.io/api/edge";
-const JIKAN_API = "https://api.jikan.moe/v4";
+const TENRAI_API = "https://api.tenrai.org/v1";
+const JIKAN_EDGE_API = "https://jikan.lucashdo.com/v1";
 const BANGUMI_API = "https://api.bgm.tv/v0";
 const MAL_BASE = "https://myanimelist.net";
 const SHIKIMORI_BASE = "https://shikimori.io";
 
-/** Jikan is often blocked from the production VM; stop retrying a dead host. */
-const JIKAN_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
-let jikanUnavailableUntil = 0;
 /** Scraped/unofficial hosts get the same circuit breaker on block/outage. */
 const ALT_HOST_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
 let malUnavailableUntil = 0;
 let shikimoriUnavailableUntil = 0;
-/** Shikimori etiquette: <=5 rps and <=90 rpm; stay under both. */
-const SHIKIMORI_MIN_INTERVAL_MS = 700;
-let shikimoriNextAt = 0;
+let tenraiUnavailableUntil = 0;
+let jikanEdgeUnavailableUntil = 0;
+/** Let each host's pacer enforce its documented rate limit (and stay under). */
+function createPacer(intervalMs: number): () => Promise<void> {
+  let nextAt = 0;
+  return async () => {
+    const now = Date.now();
+    const wait = Math.max(0, nextAt - now);
+    nextAt = now + wait + intervalMs;
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  };
+}
+/** Shikimori: <=5 rps and <=90 rpm. Tenrai: 120 rpm. jikan-edge: 60 rpm. */
+const paceShikimori = createPacer(700);
+const paceTenrai = createPacer(600);
+const paceJikanEdge = createPacer(1100);
 
 /**
  * Fallback lookups are repeated once per character during a lore sync, so a
@@ -117,13 +128,6 @@ async function fetchText(
 /** Network error, block, rate limit, or 5xx should stop hammering a host. */
 function isHostFailure(status: number): boolean {
   return status === 0 || status === 403 || status === 429 || status >= 500;
-}
-
-async function paceShikimori(): Promise<void> {
-  const now = Date.now();
-  const wait = Math.max(0, shikimoriNextAt - now);
-  shikimoriNextAt = now + wait + SHIKIMORI_MIN_INTERVAL_MS;
-  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
 }
 
 function decodeHtmlEntities(input: string): string {
@@ -796,6 +800,8 @@ export type AltSourceName =
   | "wikipedia"
   | "kitsu"
   | "jikan"
+  | "tenrai"
+  | "jikan-edge"
   | "bangumi"
   | "mal"
   | "shikimori";
@@ -815,6 +821,8 @@ export const ALT_SOURCE_META: Record<
   bangumi: { priority: 30, chapterCapable: false, license: "gray" },
   kitsu: { priority: 40, chapterCapable: false, license: "proprietary" },
   jikan: { priority: 50, chapterCapable: false, license: "gray" },
+  tenrai: { priority: 52, chapterCapable: false, license: "gray" },
+  "jikan-edge": { priority: 54, chapterCapable: false, license: "gray" },
   mal: { priority: 60, chapterCapable: false, license: "proprietary" },
   shikimori: { priority: 70, chapterCapable: false, license: "gray" },
 };
@@ -1398,6 +1406,253 @@ export async function fetchShikimoriCharacterImage(
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// MyAnimeList JSON mirrors: Tenrai (Jikan-compatible) + jikan-edge
+// ---------------------------------------------------------------------------
+
+export interface MangaApiSearchResult {
+  id: string;
+  titles: string[];
+}
+
+export function parseTenraiMangaSearch(json: unknown): MangaApiSearchResult[] {
+  const data = (json as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  const out: MangaApiSearchResult[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== "object") continue;
+    const m = item as {
+      mal_id?: unknown;
+      title?: unknown;
+      title_english?: unknown;
+      title_synonyms?: unknown;
+      titles?: unknown;
+    };
+    if (typeof m.mal_id !== "number" && typeof m.mal_id !== "string") continue;
+    const extraTitles: string[] = [];
+    if (Array.isArray(m.title_synonyms)) {
+      for (const synonym of m.title_synonyms) {
+        if (typeof synonym === "string") extraTitles.push(synonym);
+      }
+    }
+    if (Array.isArray(m.titles)) {
+      for (const entry of m.titles) {
+        if (entry && typeof entry === "object") {
+          const title = (entry as { title?: unknown }).title;
+          if (typeof title === "string") extraTitles.push(title);
+        }
+      }
+    }
+    const titles = [m.title, m.title_english, ...extraTitles]
+      .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      .map((t) => t.trim());
+    if (titles.length === 0) continue;
+    out.push({ id: String(m.mal_id), titles: [...new Set(titles)] });
+  }
+  return out;
+}
+
+export function parseJikanEdgeMangaSearch(json: unknown): MangaApiSearchResult[] {
+  const data = (json as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  const out: MangaApiSearchResult[] = [];
+  for (const item of data) {
+    if (!item || typeof item !== "object") continue;
+    const m = item as { malId?: unknown; title?: unknown; titleEnglish?: unknown };
+    if (typeof m.malId !== "number" && typeof m.malId !== "string") continue;
+    const titles = [m.title, m.titleEnglish]
+      .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      .map((t) => t.trim());
+    if (titles.length === 0) continue;
+    out.push({ id: String(m.malId), titles: [...new Set(titles)] });
+  }
+  return out;
+}
+
+export function pickMangaApiSearchResult(
+  results: MangaApiSearchResult[],
+  titles: string[],
+): MangaApiSearchResult | null {
+  const forms = titles.map((t) => t?.trim()).filter((t): t is string => Boolean(t));
+  if (forms.length === 0) return null;
+  const exact = results.find((result) =>
+    result.titles.some((name) => forms.some((form) => normTitle(form) === normTitle(name))),
+  );
+  if (exact) return exact;
+  return (
+    results.find((result) =>
+      result.titles.some((name) =>
+        forms.some((form) => isStrongTitleMatch(form, name)),
+      ),
+    ) ?? null
+  );
+}
+
+function buildMangaApiCharacter(
+  rawName: unknown,
+  rawImage: unknown,
+  rawId: unknown,
+): MalCharacterCandidate | null {
+  if (typeof rawName !== "string" || typeof rawImage !== "string") return null;
+  const cleanName = rawName.trim();
+  const imageUrl = rawImage.trim();
+  if (!cleanName || isPlaceholderName(cleanName)) return null;
+  if (!/^https?:\/\//i.test(imageUrl)) return null;
+  if (/questionmark|default|placeholder/i.test(imageUrl)) return null;
+  const { name, aliases } = splitMalCharacterName(cleanName);
+  return {
+    name,
+    aliases,
+    imageUrl,
+    externalId: rawId === undefined || rawId === null ? "" : String(rawId),
+  };
+}
+
+export function parseTenraiCharacters(
+  json: unknown,
+  maxResults = 300,
+): MalCharacterCandidate[] {
+  const data = (json as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  const out: MalCharacterCandidate[] = [];
+  const seen = new Set<string>();
+  for (const item of data) {
+    if (out.length >= maxResults) break;
+    if (!item || typeof item !== "object") continue;
+    const entry = item as {
+      character?: {
+        mal_id?: unknown;
+        name?: unknown;
+        images?: { webp?: { image_url?: unknown }; jpg?: { image_url?: unknown } };
+      };
+    };
+    const character = entry.character;
+    if (!character) continue;
+    const image =
+      character.images?.webp?.image_url ?? character.images?.jpg?.image_url ?? "";
+    const candidate = buildMangaApiCharacter(character.name, image, character.mal_id);
+    if (!candidate) continue;
+    const key = candidate.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(candidate);
+  }
+  return out;
+}
+
+export function parseJikanEdgeCharacters(
+  json: unknown,
+  maxResults = 300,
+): MalCharacterCandidate[] {
+  const data = (json as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  const out: MalCharacterCandidate[] = [];
+  const seen = new Set<string>();
+  for (const item of data) {
+    if (out.length >= maxResults) break;
+    if (!item || typeof item !== "object") continue;
+    const entry = item as { malId?: unknown; name?: unknown; imageUrl?: unknown };
+    const candidate = buildMangaApiCharacter(entry.name, entry.imageUrl, entry.malId);
+    if (!candidate) continue;
+    const key = candidate.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(candidate);
+  }
+  return out;
+}
+
+async function fetchTenraiCharacterRoster(
+  seriesTitle: string,
+  synonyms: string[] = [],
+  maxResults = 300,
+): Promise<MalCharacterCandidate[]> {
+  const cacheKey = `alt:tenrai-chars:${normTitle(seriesTitle)}`;
+  const hit = cacheGet<MalCharacterCandidate[]>(cacheKey);
+  if (hit) return hit;
+  if (Date.now() < tenraiUnavailableUntil) return [];
+  const titles = [seriesTitle, ...synonyms]
+    .filter((t) => t?.trim().length >= 3)
+    .slice(0, 3);
+  let results: MalCharacterCandidate[] = [];
+  let hadHostFailure = false;
+  for (const title of titles) {
+    await paceTenrai();
+    const searchJson = await fetchJson(
+      `${TENRAI_API}/manga?q=${encodeURIComponent(title)}&limit=5`,
+      10000,
+    );
+    if (!searchJson) {
+      tenraiUnavailableUntil = Date.now() + ALT_HOST_FAILURE_COOLDOWN_MS;
+      hadHostFailure = true;
+      break;
+    }
+    const picked = pickMangaApiSearchResult(parseTenraiMangaSearch(searchJson), titles);
+    if (!picked) continue;
+    await paceTenrai();
+    const charsJson = await fetchJson(
+      `${TENRAI_API}/manga/${picked.id}/characters`,
+      10000,
+    );
+    if (!charsJson) {
+      tenraiUnavailableUntil = Date.now() + ALT_HOST_FAILURE_COOLDOWN_MS;
+      hadHostFailure = true;
+      break;
+    }
+    results = parseTenraiCharacters(charsJson, maxResults);
+    if (results.length > 0) break;
+  }
+  if (!hadHostFailure) cacheSet(cacheKey, results, ALT_CACHE_TTL);
+  return results;
+}
+
+async function fetchJikanEdgeCharacterRoster(
+  seriesTitle: string,
+  synonyms: string[] = [],
+  maxResults = 300,
+): Promise<MalCharacterCandidate[]> {
+  const cacheKey = `alt:jikan-edge-chars:${normTitle(seriesTitle)}`;
+  const hit = cacheGet<MalCharacterCandidate[]>(cacheKey);
+  if (hit) return hit;
+  if (Date.now() < jikanEdgeUnavailableUntil) return [];
+  const titles = [seriesTitle, ...synonyms]
+    .filter((t) => t?.trim().length >= 3)
+    .slice(0, 3);
+  let results: MalCharacterCandidate[] = [];
+  let hadHostFailure = false;
+  for (const title of titles) {
+    await paceJikanEdge();
+    const searchJson = await fetchJson(
+      `${JIKAN_EDGE_API}/manga?q=${encodeURIComponent(title)}&limit=5`,
+      10000,
+    );
+    if (!searchJson) {
+      jikanEdgeUnavailableUntil = Date.now() + ALT_HOST_FAILURE_COOLDOWN_MS;
+      hadHostFailure = true;
+      break;
+    }
+    const picked = pickMangaApiSearchResult(
+      parseJikanEdgeMangaSearch(searchJson),
+      titles,
+    );
+    if (!picked) continue;
+    await paceJikanEdge();
+    const charsJson = await fetchJson(
+      `${JIKAN_EDGE_API}/manga/${picked.id}/characters`,
+      10000,
+    );
+    if (!charsJson) {
+      jikanEdgeUnavailableUntil = Date.now() + ALT_HOST_FAILURE_COOLDOWN_MS;
+      hadHostFailure = true;
+      break;
+    }
+    results = parseJikanEdgeCharacters(charsJson, maxResults);
+    if (results.length > 0) break;
+  }
+  if (!hadHostFailure) cacheSet(cacheKey, results, ALT_CACHE_TTL);
+  return results;
+}
+
 /**
  * List the characters a fallback source knows about for a series, so the catalog
  * can be populated even when no Fandom wiki exists.
@@ -1469,61 +1724,6 @@ export async function fetchAltCharacterRoster(
     // Return whatever we have.
   }
 
-  // Jikan (MyAnimeList) adds character portraits and names when AniList/Fandom/Kitsu miss them.
-  try {
-    const cacheKey = `alt:jikan-chars:${normTitle(seriesTitle)}`;
-    let jikanChars = cacheGet<Array<{ name: string; imageUrl: string }>>(cacheKey);
-    if (!jikanChars) {
-      jikanChars = [];
-      if (Date.now() >= jikanUnavailableUntil) {
-        for (const title of [seriesTitle, ...synonyms].filter((t) => t.trim().length >= 3).slice(0, 2)) {
-          const searchJson = (await fetchJson(`${JIKAN_API}/manga?q=${encodeURIComponent(title)}&limit=5`, 8000)) as {
-            data?: Array<{ mal_id?: number; title?: string; title_english?: string }>;
-          } | null;
-          if (!searchJson) {
-            jikanUnavailableUntil = Date.now() + JIKAN_FAILURE_COOLDOWN_MS;
-            break;
-          }
-          const match = (searchJson.data ?? []).find((m) =>
-            [m.title, m.title_english].some((t) => t && normTitle(t) === normTitle(title))
-          ) ?? searchJson.data?.[0];
-          if (!match?.mal_id) continue;
-          const charsJson = (await fetchJson(`${JIKAN_API}/manga/${match.mal_id}/characters`, 8000)) as {
-            data?: Array<{ character?: { name?: string; images?: { webp?: { image_url?: string }; jpg?: { image_url?: string } } } }>;
-          } | null;
-          if (!charsJson) {
-            jikanUnavailableUntil = Date.now() + JIKAN_FAILURE_COOLDOWN_MS;
-            break;
-          }
-          for (const item of charsJson.data ?? []) {
-            const rawName = item.character?.name?.trim();
-            if (!rawName) continue;
-            const displayName = rawName.includes(",") ? rawName.split(",").map((s) => s.trim()).reverse().join(" ") : rawName;
-            const img = item.character?.images?.webp?.image_url || item.character?.images?.jpg?.image_url || "";
-            if (img && !img.includes("questionmark")) jikanChars.push({ name: displayName, imageUrl: img });
-          }
-          if (jikanChars.length > 0) break;
-        }
-        cacheSet(cacheKey, jikanChars, ALT_CACHE_TTL);
-      }
-    }
-    for (const c of jikanChars) {
-      const candidates = roster.map((character, index) => ({ ...character, id: String(index) }));
-      const matchedId = resolveCharacterName(c.name, candidates);
-      if (matchedId !== null) {
-        const existing = roster[Number(matchedId)];
-        if (!existing.imageUrl) {
-          existing.imageUrl = c.imageUrl;
-          existing.source = "jikan";
-        }
-      } else if (roster.length < maxResults) {
-        push(c.name, [], c.imageUrl, "jikan");
-      }
-    }
-  } catch {
-    // Return whatever we have.
-  }
-
   // MyAnimeList: opt-in HTML roster (search + characters page). Fill-only,
   // exact title pick, never used for lore/chapter data.
   if (opts.sources?.includes("mal") || process.env.MAL_ROSTER === "1") {
@@ -1543,6 +1743,57 @@ export async function fetchAltCharacterRoster(
           );
         } else if (roster.length < maxResults) {
           push(c.name, c.aliases, c.imageUrl, "mal");
+        }
+      }
+    } catch {
+      // Return whatever we have.
+    }
+  }
+
+  // MyAnimeList JSON mirrors (Tenrai Jikan-compatible v1, then jikan-edge).
+  // They serve the same MAL roster/images as the direct HTML provider, so use
+  // them only when MAL HTML was requested/failed (or isn't in the source list).
+  // Opt-in via sources.
+  const malApisRequested = opts.sources?.some(
+    (source) => source === "tenrai" || source === "jikan-edge" || source === "jikan",
+  );
+  const malHtmlSucceeded = roster.some(
+    (character) => character.source === "mal" && Boolean(character.imageUrl),
+  );
+  if (malApisRequested && !malHtmlSucceeded) {
+    try {
+      const requested = opts.sources ?? [];
+      const allowTenrai = requested.includes("tenrai") || requested.includes("jikan");
+      const allowJikanEdge = requested.includes("jikan-edge") || requested.includes("jikan");
+      let apiChars: MalCharacterCandidate[] = [];
+      let apiSource: "tenrai" | "jikan-edge" | null = null;
+      if (allowTenrai) {
+        apiChars = await fetchTenraiCharacterRoster(seriesTitle, synonyms, maxResults);
+        if (apiChars.length > 0) apiSource = "tenrai";
+      }
+      if (apiChars.length === 0 && allowJikanEdge) {
+        apiChars = await fetchJikanEdgeCharacterRoster(seriesTitle, synonyms, maxResults);
+        if (apiChars.length > 0) apiSource = "jikan-edge";
+      }
+      if (apiSource) {
+        for (const c of apiChars) {
+          const candidates = roster.map((character, index) => ({
+            ...character,
+            id: String(index),
+          }));
+          const matchedId = resolveCharacterName(c.name, candidates);
+          if (matchedId !== null) {
+            const existing = roster[Number(matchedId)];
+            if (!existing.imageUrl) {
+              existing.imageUrl = c.imageUrl;
+              existing.source = apiSource;
+            }
+            existing.aliases = [...new Set([...existing.aliases, ...c.aliases])].filter(
+              (name) => name !== existing.name,
+            );
+          } else if (roster.length < maxResults) {
+            push(c.name, c.aliases, c.imageUrl, apiSource);
+          }
         }
       }
     } catch {

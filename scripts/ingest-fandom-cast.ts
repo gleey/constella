@@ -26,7 +26,16 @@ async function main() {
   const dryRun = args.includes("--dry-run");
   const emptyOnly = args.includes("--empty-only");
   const sourcesArg = args.find((a) => a.startsWith("--sources="));
-  const validSources: AltSourceName[] = ["wikipedia", "kitsu", "jikan", "bangumi", "mal", "shikimori"];
+  const validSources: AltSourceName[] = [
+    "wikipedia",
+    "kitsu",
+    "jikan",
+    "tenrai",
+    "jikan-edge",
+    "bangumi",
+    "mal",
+    "shikimori",
+  ];
   const sources = sourcesArg
     ? (sourcesArg.split("=")[1].split(",").map((s) => s.trim()).filter((s): s is AltSourceName =>
         validSources.includes(s as AltSourceName)))

@@ -335,7 +335,10 @@ async function main() {
           titleForms,
           media.type === "MANHWA" ? "MANHWA" : "MANGA",
           300,
-          { mediaCharCount: media.characters.length, sources: ["mal"] },
+          {
+            mediaCharCount: media.characters.length,
+            sources: ["mal", "tenrai", "jikan-edge"],
+          },
         );
         const withImage = altRoster.filter(
           (entry) => entry.imageUrl && !isBrokenImageUrl(entry.imageUrl),

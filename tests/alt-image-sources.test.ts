@@ -2,12 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   ALT_SOURCE_META,
+  fetchAltCharacterRoster,
   fetchMalCharacterRoster,
   matchShikimoriCharacters,
+  parseJikanEdgeCharacters,
+  parseJikanEdgeMangaSearch,
   parseMalCharacterRoster,
   parseMalMangaSearchResults,
   parseShikimoriCharacters,
+  parseTenraiCharacters,
+  parseTenraiMangaSearch,
   pickMalMangaSearchResult,
+  pickMangaApiSearchResult,
   shikimoriRelationsMatchSeries,
 } from "../src/lib/alt-sources";
 import { SOURCE_CHAPTER_CAPABLE, SOURCE_LICENSES } from "../src/lib/provenance";
@@ -180,10 +186,197 @@ test("Shikimori series relation guard requires a matching relation", () => {
 test("new image sources are roster-only provenance with registered metadata", () => {
   assert.equal(ALT_SOURCE_META.mal.chapterCapable, false);
   assert.equal(ALT_SOURCE_META.shikimori.chapterCapable, false);
+  assert.equal(ALT_SOURCE_META.tenrai.chapterCapable, false);
+  assert.equal(ALT_SOURCE_META["jikan-edge"].chapterCapable, false);
   assert.equal(SOURCE_CHAPTER_CAPABLE.mal, false);
   assert.equal(SOURCE_CHAPTER_CAPABLE.shikimori, false);
+  assert.equal(SOURCE_CHAPTER_CAPABLE.tenrai, false);
+  assert.equal(SOURCE_CHAPTER_CAPABLE["jikan-edge"], false);
   assert.equal(SOURCE_LICENSES.mal, "proprietary");
   assert.equal(SOURCE_LICENSES.shikimori, "gray");
+  assert.equal(SOURCE_LICENSES.tenrai, "gray");
+  assert.equal(SOURCE_LICENSES["jikan-edge"], "gray");
+});
+
+test("Tenrai Jikan-compatible parsers read search and character payloads", () => {
+  const search = parseTenraiMangaSearch({
+    data: [
+      {
+        mal_id: 33389,
+        title: "Shaman King Zero",
+        title_english: "Shaman King Zero",
+        title_synonyms: ["Shaman King Zero: Special"],
+        titles: [{ type: "Default", title: "Shaman King Zero" }],
+      },
+      { mal_id: 50, title: "Shaman King", title_english: "Shaman King" },
+      { mal_id: "bad-shape" },
+    ],
+  });
+  assert.deepEqual(search, [
+    { id: "33389", titles: ["Shaman King Zero", "Shaman King Zero: Special"] },
+    { id: "50", titles: ["Shaman King"] },
+  ]);
+  assert.equal(pickMangaApiSearchResult(search, ["Shaman King"])?.id, "50");
+  assert.equal(pickMangaApiSearchResult(search, ["Totally Different"]), null);
+
+  const chars = parseTenraiCharacters({
+    data: [
+      {
+        character: {
+          mal_id: 167,
+          name: "Asakura, You",
+          images: {
+            jpg: { image_url: "https://cdn.myanimelist.net/images/characters/4/60123.jpg" },
+          },
+        },
+      },
+      {
+        character: {
+          mal_id: 500,
+          name: "No Portrait",
+          images: { jpg: { image_url: "https://cdn.myanimelist.net/images/questionmark_23.gif" } },
+        },
+      },
+      { character: { mal_id: 501, name: "Unknown", images: {} } },
+    ],
+  });
+  assert.equal(chars.length, 1);
+  assert.deepEqual(chars[0], {
+    name: "You Asakura",
+    aliases: ["Asakura, You"],
+    imageUrl: "https://cdn.myanimelist.net/images/characters/4/60123.jpg",
+    externalId: "167",
+  });
+  assert.deepEqual(parseTenraiMangaSearch(null), []);
+  assert.deepEqual(parseTenraiCharacters({ data: [] }), []);
+});
+
+test("jikan-edge camelCase parsers map search and character payloads", () => {
+  const search = parseJikanEdgeMangaSearch({
+    data: [{ malId: 50, title: "Shaman King" }],
+  });
+  assert.deepEqual(search, [{ id: "50", titles: ["Shaman King"] }]);
+  assert.equal(pickMangaApiSearchResult(search, ["Shaman King"])?.id, "50");
+
+  const chars = parseJikanEdgeCharacters({
+    data: [
+      {
+        malId: 169,
+        name: "Amidamaru",
+        imageUrl: "https://cdn.myanimelist.net/images/characters/3/60102.jpg",
+      },
+      {
+        malId: 500,
+        name: "No Portrait",
+        imageUrl: "https://cdn.myanimelist.net/images/questionmark_23.gif",
+      },
+    ],
+  });
+  assert.equal(chars.length, 1);
+  assert.equal(chars[0].name, "Amidamaru");
+  assert.equal(chars[0].externalId, "169");
+  assert.deepEqual(parseJikanEdgeMangaSearch({ data: [] }), []);
+  assert.deepEqual(parseJikanEdgeCharacters(null), []);
+});
+
+test("Tenrai fallback yields MAL portraits when direct HTML roster fails", async () => {
+  const seen: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const u = String(url);
+    seen.push(u);
+    if (u.includes("api.tenrai.org/v1/manga?q=")) {
+      return new Response(
+        JSON.stringify({
+          data: [{ mal_id: 777, title: "Tenrai Test Series", title_english: "Tenrai Test Series" }],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes("api.tenrai.org/v1/manga/777/characters")) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              character: {
+                mal_id: 167,
+                name: "Asakura, You",
+                images: {
+                  jpg: { image_url: "https://cdn.myanimelist.net/images/characters/4/60123.jpg" },
+                },
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  try {
+    const roster = await fetchAltCharacterRoster(
+      "Tenrai Test Series",
+      [],
+      "MANGA",
+      50,
+      { sources: ["mal", "tenrai", "jikan-edge"] },
+    );
+    const hit = roster.find((c) => c.name === "You Asakura");
+    assert.ok(hit, JSON.stringify(roster));
+    assert.equal(hit.source, "tenrai");
+    assert.equal(hit.imageUrl, "https://cdn.myanimelist.net/images/characters/4/60123.jpg");
+    assert.ok(seen.some((u) => u.includes("api.tenrai.org/v1/manga/777/characters")));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("jikan-edge is used when Tenrai is unavailable", async () => {
+  const seen: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const u = String(url);
+    seen.push(u);
+    if (u.includes("jikan.lucashdo.com/v1/manga?q=")) {
+      return new Response(
+        JSON.stringify({
+          data: [{ malId: 888, title: "Edge Test Series" }],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes("jikan.lucashdo.com/v1/manga/888/characters")) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              malId: 169,
+              name: "Amidamaru",
+              imageUrl: "https://cdn.myanimelist.net/images/characters/3/60102.jpg",
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  try {
+    const roster = await fetchAltCharacterRoster(
+      "Edge Test Series",
+      [],
+      "MANGA",
+      50,
+      { sources: ["tenrai", "jikan-edge"] },
+    );
+    const hit = roster.find((c) => c.name === "Amidamaru");
+    assert.ok(hit, JSON.stringify(roster));
+    assert.equal(hit.source, "jikan-edge");
+    assert.equal(hit.imageUrl, "https://cdn.myanimelist.net/images/characters/3/60102.jpg");
+    assert.ok(seen.some((u) => u.includes("jikan.lucashdo.com/v1/manga/888/characters")));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test("fetchMalCharacterRoster follows search -> characters pages", async () => {
