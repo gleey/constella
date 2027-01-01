@@ -66,6 +66,7 @@ const isCleanName = (s: string) =>
 const cleanedName = (s: string) =>
   s.trim()
     .replace(/^["\u201C\u201D']+|["\u201C\u201D']+$/g, "")
+    .replace(/^<big>(.*?)<\/big>$/i, "$1")
     .replace(/:\s*$/, "")
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/ {2,}/g, " ")
@@ -108,7 +109,7 @@ async function mergeDuplicateCharacters(apply: boolean) {
 
   const groups = new Map<string, typeof all>();
   for (const c of all) {
-    const key = tokenSetKey(c.name);
+    const key = tokenSetKey(cleanedName(c.name));
     if (!key || isDuplicateAllowlisted(c.mediaId, key)) continue;
     const k = `${c.mediaId}\u0000${key}`;
     const a = groups.get(k) ?? [];
@@ -195,7 +196,7 @@ async function mergeDuplicateCharacters(apply: boolean) {
       continue;
     }
     const sorted = [...members].sort((a, b) => {
-      const cleanDiff = Number(isCleanName(b.name)) - Number(isCleanName(a.name));
+      const cleanDiff = Number(b.name === cleanedName(b.name)) - Number(a.name === cleanedName(a.name));
       return cleanDiff !== 0 ? cleanDiff : score(b) - score(a);
     });
     const keeper = sorted[0];
