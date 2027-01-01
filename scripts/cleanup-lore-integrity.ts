@@ -254,12 +254,141 @@ async function cleanHubCrossSeries() {
 }
 
 // ---------------------------------------------------------------------------
+// 5. dirtyNames — wiki markup/headers and series-wiki pseudo-characters
+// ---------------------------------------------------------------------------
+const DIRTY_HEADER_NAMES = new Set([
+  "appearance",
+  "hair styles",
+  "personality",
+  "summary",
+  "enemies",
+  "humans",
+  "main characters",
+  "monsters",
+]);
+
+async function deleteCharacterAndData(id: string) {
+  await prisma.characterDescription.deleteMany({ where: { characterId: id } });
+  await prisma.characterStatus.deleteMany({ where: { characterId: id } });
+  await prisma.factionMembership.deleteMany({ where: { characterId: id } });
+  await prisma.relationship.deleteMany({
+    where: { OR: [{ sourceCharacterId: id }, { targetCharacterId: id }] },
+  });
+  await prisma.characterSourceProvenance.deleteMany({ where: { characterId: id } });
+  await prisma.character.delete({ where: { id } });
+}
+
+async function cleanDirtyCharacterNames() {
+  log("=== dirtyNames: markup, headers and series-wiki pseudo-characters ===");
+  const rows = await prisma.character.findMany({
+    where: {
+      OR: [
+        { name: { contains: "<big>" } },
+        { name: { endsWith: ":" } },
+        { name: { endsWith: " Wiki" } },
+      ],
+    },
+    select: { id: true, name: true, mediaId: true, media: { select: { title: true } } },
+  });
+  let renamed = 0;
+  let removed = 0;
+  for (const ch of rows) {
+    const big = /^<big>(.*?)<\/big>$/i.exec(ch.name);
+    if (big) {
+      const clean = big[1].trim();
+      if (!clean || DIRTY_HEADER_NAMES.has(clean.toLowerCase())) {
+        log(`  DELETE header "${ch.name}" in "${ch.media.title}"`);
+        if (APPLY) await deleteCharacterAndData(ch.id);
+        removed++;
+        continue;
+      }
+      const clash = await prisma.character.findFirst({
+        where: { mediaId: ch.mediaId, name: clean, id: { not: ch.id } },
+        select: { id: true },
+      });
+      if (clash) {
+        log(`  SKIP rename "${ch.name}" in "${ch.media.title}": "${clean}" already exists`);
+        continue;
+      }
+      log(`  RENAME "${ch.name}" → "${clean}" in "${ch.media.title}"`);
+      if (APPLY) await prisma.character.update({ where: { id: ch.id }, data: { name: clean } });
+      renamed++;
+      continue;
+    }
+    const lower = ch.name.trim().toLowerCase();
+    const isHeader = ch.name.trim().endsWith(":") && DIRTY_HEADER_NAMES.has(lower.replace(/:$/, "").trim());
+    if (isHeader || / Wiki$/i.test(ch.name)) {
+      log(`  DELETE pseudo-character "${ch.name}" in "${ch.media.title}"`);
+      if (APPLY) await deleteCharacterAndData(ch.id);
+      removed++;
+    }
+  }
+  log(`  dirtyNames: ${renamed} renamed, ${removed} deleted (${APPLY ? "applied" : "dry-run"})`);
+}
+
+// ---------------------------------------------------------------------------
+// 6. placeholderDescriptions — wiki placeholders accepted as lore
+// ---------------------------------------------------------------------------
+async function cleanPlaceholderDescriptions() {
+  log("=== placeholderDescriptions: TESTEDIT placeholders ===");
+  const rows = await prisma.characterDescription.findMany({
+    where: { text: { equals: "TESTEDIT" } },
+    select: { id: true, characterId: true },
+  });
+  for (const row of rows) {
+    log(`  DELETE description ${row.id} (character ${row.characterId})`);
+    if (APPLY) await prisma.characterDescription.delete({ where: { id: row.id } });
+  }
+  log(`  placeholderDescriptions: ${rows.length} rows (${APPLY ? "deleted" : "dry-run"})`);
+}
+
+// ---------------------------------------------------------------------------
+// 7. wrongWikiContamination — TV/cartoon wiki cast copied into unrelated series
+// ---------------------------------------------------------------------------
+const WRONG_WIKI_CONTAMINATION = [
+  { anilistId: 119762, title: "Castle", imageHost: "castletv" },
+  { anilistId: 151865, title: "Astro King: Shoukan Yuusha dakedo Kakyuu Ninteisareta node Maid Harem wo Tsukurimasu!", imageHost: "astroboy" },
+  { anilistId: 128521, title: "Get Schooled", imageHost: "thegoldbergs" },
+];
+
+async function cleanWrongWikiContamination() {
+  log("=== wrongWikiContamination: foreign wiki portraits/roster ===");
+  for (const target of WRONG_WIKI_CONTAMINATION) {
+    const media = await prisma.media.findUnique({
+      where: { anilistId: target.anilistId },
+      select: { id: true, title: true, wikiHost: true },
+    });
+    if (!media) { log(`  media not found: ${target.anilistId} — skip`); continue; }
+    const rows = await prisma.character.findMany({
+      where: { mediaId: media.id },
+      select: { id: true, name: true, imageUrl: true },
+    });
+    const bad = rows.filter((c) =>
+      (c.imageUrl || "").toLowerCase().includes(`static.wikia.nocookie.net/${target.imageHost}/`),
+    );
+    for (const ch of bad) {
+      log(`  DELETE ${ch.name} from "${media.title}" (${ch.id})`);
+      if (APPLY) await deleteCharacterAndData(ch.id);
+    }
+    if (APPLY) {
+      await prisma.media.updateMany({
+        where: { id: media.id, wikiHost: media.wikiHost },
+        data: { wikiHost: null },
+      });
+    }
+    log(`  ${media.title}: ${bad.length}/${rows.length} characters ${APPLY ? "deleted" : "would delete"}`);
+  }
+}
+
 async function main() {
   log(`Mode: ${APPLY ? "APPLY (writes to DB)" : "DRY RUN (read-only)"}`);
   if (!ONLY || ONLY === "misattributedNew") await cleanMisattributedNew();
   if (!ONLY || ONLY === "phantom") await cleanWebtoonPhantomRoster();
   if (!ONLY || ONLY === "legacy") await cleanMisattributedLegacy();
   if (!ONLY || ONLY === "hub") await cleanHubCrossSeries();
+  if (!ONLY || ONLY === "dirty") await cleanDirtyCharacterNames();
+  if (!ONLY || ONLY === "placeholders") await cleanPlaceholderDescriptions();
+  if (!ONLY || ONLY === "wrongwiki") await cleanWrongWikiContamination();
   log("Done.");
   await prisma.$disconnect();
 }

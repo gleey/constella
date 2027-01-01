@@ -1253,7 +1253,7 @@ export function initBackgroundDaemon(intervalHours = 6) {
 
   const autoLoreSync = process.env.ENABLE_AUTO_LORE_SYNC === "true";
   // Catalog interval: env overrides param (both callers). Default 6h kept for
-  // API compat; .env sets 24 — a full run sweeps every series in DB, so 6h
+  // API compat; .env sets 48 — a full run sweeps every series in DB, so 6h
   // re-writes most rows long before upstream caches (6-12h TTLs) change.
   const catalogEnvHours = parseInt(process.env.CATALOG_SYNC_INTERVAL_HOURS || "", 10);
   const catalogIntervalHours =

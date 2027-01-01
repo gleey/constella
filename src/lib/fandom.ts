@@ -969,6 +969,17 @@ function scoreWikiIdentity(
   return score;
 }
 
+const BLOCKED_SERIES_WIKI_HOSTS: Record<string, string[]> = {
+  "castle": ["castle.fandom.com", "castletv.fandom.com"],
+  "astro king: shoukan yuusha dakedo kakyuu ninteisareta node maid harem wo tsukurimasu!": ["astro.fandom.com", "astroboy.fandom.com"],
+  "get schooled": ["schooled.fandom.com", "thegoldbergs.fandom.com"],
+};
+
+function isBlockedSeriesWiki(seriesTitle: string, host: string): boolean {
+  const blocked = new Set(BLOCKED_SERIES_WIKI_HOSTS[seriesTitle.toLowerCase().trim()] || []);
+  return blocked.has(host.split("#")[0].toLowerCase());
+}
+
 /**
  * Discover a series' dedicated Fandom wiki through Fandom's own search index.
  * Returns a plain subdomain ("solo-leveling") or a hub target ("webtoon#PIGPEN").
@@ -1159,7 +1170,7 @@ export async function discoverWikiViaUnifiedSearch(
       seriesTitle,
       synonyms,
     );
-    if (resolvedAmbiguity) return resolvedAmbiguity;
+    if (resolvedAmbiguity && !isBlockedSeriesWiki(seriesTitle, resolvedAmbiguity)) return resolvedAmbiguity;
   }
 
   for (const candidate of ranked.slice(0, 3)) {
@@ -1218,7 +1229,7 @@ export async function discoverWikiViaUnifiedSearch(
         }
       }
 
-      return candidate.subdomain;
+      if (!isBlockedSeriesWiki(seriesTitle, candidate.subdomain)) return candidate.subdomain;
     } catch {
       // Try the next candidate.
     }
@@ -1238,7 +1249,9 @@ export async function resolveFandomWikiSubdomain(
 ): Promise<string | null> {
   const cacheKey = `${seriesTitle.toLowerCase().trim()}::${minAnilistCharacters}`;
   const cachedEntry = wikiSubdomainCache.get(cacheKey);
-  if (typeof cachedEntry === "string") {
+  if (typeof cachedEntry === "string" && isBlockedSeriesWiki(seriesTitle, cachedEntry)) {
+    wikiSubdomainCache.delete(cacheKey);
+  } else if (typeof cachedEntry === "string") {
     // K1: a bare multi-series entry is a known-wrong classification, not a
     // result. Fall through and re-resolve (the cleaned cache drops these
     // anyway; this guards any stale copy).
@@ -1257,15 +1270,19 @@ export async function resolveFandomWikiSubdomain(
   const normalizedKey = toLookupKey(seriesTitle);
   if (KNOWN_WIKI_SUBDOMAINS[normalizedKey]) {
     const res = KNOWN_WIKI_SUBDOMAINS[normalizedKey];
-    wikiSubdomainCache.set(cacheKey, res);
-    return res;
+    if (!isBlockedSeriesWiki(seriesTitle, res)) {
+      wikiSubdomainCache.set(cacheKey, res);
+      return res;
+    }
   }
   for (const syn of synonyms) {
     const synKey = toLookupKey(syn || "");
     if (KNOWN_WIKI_SUBDOMAINS[synKey]) {
       const res = KNOWN_WIKI_SUBDOMAINS[synKey];
-      wikiSubdomainCache.set(cacheKey, res);
-      return res;
+      if (!isBlockedSeriesWiki(seriesTitle, res)) {
+        wikiSubdomainCache.set(cacheKey, res);
+        return res;
+      }
     }
   }
 
@@ -1274,7 +1291,7 @@ export async function resolveFandomWikiSubdomain(
   //    instead of guessing subdomains, and is far cheaper than probing dozens
   //    of candidates. Falls through to probing when nothing is confident.
   const discovered = await discoverWikiViaUnifiedSearch(seriesTitle, synonyms);
-  if (discovered && !discovered.includes("#")) {
+  if (discovered && !discovered.includes("#") && !isBlockedSeriesWiki(seriesTitle, discovered)) {
     wikiSubdomainCache.set(cacheKey, discovered);
     return discovered;
   }
