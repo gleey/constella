@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname } from "next/navigation";
 
 export default function Navbar() {
@@ -21,8 +22,15 @@ export default function Navbar() {
       <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center gap-2 sm:gap-7">
         {/* Logo + links */}
         <Link href="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-gradient-to-br from-[#6366f1] to-[#8b5cf6] text-white flex items-center justify-center text-xs sm:text-[13px] font-black shadow-lg shadow-indigo-950/40 ring-1 ring-white/10">
-            C
+          <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl overflow-hidden shadow-lg shadow-indigo-950/40 ring-1 ring-white/10 bg-[#0A0B0D]">
+            <Image
+              src="/brand/constella-icon.svg"
+              alt="Constella logo"
+              width={32}
+              height={32}
+              className="w-full h-full object-contain"
+              priority
+            />
           </span>
           <span className="text-white font-bold tracking-tight text-[15px] sm:text-lg">
             Constella

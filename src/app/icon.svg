@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none" role="img" aria-label="Constella logo">
+  <defs>
+    <mask id="constella-orbit-mask">
+      <rect width="512" height="512" fill="white" />
+      <path d="M 256 184 Q 262 246 324 256 Q 262 266 256 328 Q 250 266 188 256 Q 250 246 256 184 Z" fill="black" stroke="black" stroke-width="22" stroke-linejoin="round" />
+      <circle cx="322.56" cy="191.63" r="22" fill="black" />
+      <circle cx="189.44" cy="320.37" r="22" fill="black" />
+    </mask>
+  </defs>
+  <path d="M 54 244 C 142 86, 370 86, 458 244 C 362 128, 150 128, 54 244 Z" fill="#E8B23A" />
+  <path d="M 54 268 C 142 426, 370 426, 458 268 C 362 384, 150 384, 54 268 Z" fill="#E8B23A" />
+  <ellipse cx="256" cy="256" rx="126" ry="42" transform="rotate(-25 256 256)" stroke="#E8B23A" stroke-width="8" fill="none" mask="url(#constella-orbit-mask)" />
+  <path d="M 256 184 Q 262 246 324 256 Q 262 266 256 328 Q 250 266 188 256 Q 250 246 256 184 Z" fill="#E8B23A" />
+  <circle cx="322.56" cy="191.63" r="14" fill="#A78BFA" />
+  <circle cx="189.44" cy="320.37" r="14" fill="#6AA6F0" />
+</svg>

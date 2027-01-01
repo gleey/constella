@@ -41,6 +41,13 @@ export const metadata: Metadata = {
     description:
       "Explore manga & manhwa character relationships chapter by chapter, without spoilers",
   },
+  icons: {
+    icon: [
+      { url: "/brand/constella-icon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "any" },
+    ],
+    apple: "/brand/constella-icon.svg",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
