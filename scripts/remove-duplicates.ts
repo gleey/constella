@@ -58,6 +58,7 @@ const normName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 // nothing); the keeper row is renamed to its cleaned form on apply.
 const isCleanName = (s: string) =>
   s === s.trim() &&
+  !/^<[^>]+>/.test(s) &&
   !/^["\u201C\u201D']|["\u201C\u201D']$/.test(s) &&
   !/:\s*$/.test(s) &&
   !/[/\\]/.test(s) &&
@@ -196,7 +197,7 @@ async function mergeDuplicateCharacters(apply: boolean) {
       continue;
     }
     const sorted = [...members].sort((a, b) => {
-      const cleanDiff = Number(b.name === cleanedName(b.name)) - Number(a.name === cleanedName(a.name));
+      const cleanDiff = Number(isCleanName(b.name)) - Number(isCleanName(a.name));
       return cleanDiff !== 0 ? cleanDiff : score(b) - score(a);
     });
     const keeper = sorted[0];
