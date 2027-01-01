@@ -10,6 +10,7 @@ import {
 import { hashAdminPassword, verifyAdminPassword } from "../src/lib/admin-password";
 import { isValidWikiTarget } from "../src/lib/fandom";
 import { proxy, config as proxyConfig } from "../src/proxy";
+import nextConfig from "../next.config";
 
 let passed = 0;
 function check(name: string, fn: () => void) {
@@ -128,6 +129,14 @@ async function runAsync() {
     );
     assert.strictEqual(authedRes.status, 200);
     passed += 5;
+
+    // Document Referrer-Policy must be no-referrer so Fandom CDN (static.wikia.nocookie.net)
+    // does not 404 hotlinked character portraits.
+    const rules = await nextConfig.headers?.();
+    const globalHeaders = rules?.find((r) => r.source === "/:path*")?.headers ?? [];
+    const referrerHeader = globalHeaders.find((h) => h.key.toLowerCase() === "referrer-policy");
+    assert.strictEqual(referrerHeader?.value, "no-referrer");
+    passed++;
   } finally {
     if (prevSecret === undefined) delete process.env.ADMIN_SECRET;
     else process.env.ADMIN_SECRET = prevSecret;

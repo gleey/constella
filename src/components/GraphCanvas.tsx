@@ -469,6 +469,8 @@ export default function GraphCanvas({
             selector: "node[?hasImage]",
             style: {
               "background-image": "data(imageUrl)",
+              // Avoid CORS blocking on hosts like media.kitsu.app (no ACAO header).
+              "background-image-crossorigin": "null" as unknown as "anonymous",
               "background-fit": "cover",
               "background-clip": "node",
             },
