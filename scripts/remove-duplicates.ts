@@ -10,6 +10,7 @@
  */
 
 import fs from "node:fs";
+import path from "node:path";
 import { prisma } from "../src/lib/prisma";
 import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import {
@@ -171,6 +172,8 @@ async function mergeDuplicateCharacters(apply: boolean) {
   let mergedChars = 0;
   const samples: unknown[] = [];
   const deletedIds = new Set<string>();
+  const backupDir = path.dirname("/tmp/opencode/merge-backup.json");
+  if (apply) fs.mkdirSync(backupDir, { recursive: true });
   for (const [, groupMembers] of groups.entries()) {
     // A manual pair may also form a token-set group; never merge twice.
     const members = groupMembers.filter((m) => !deletedIds.has(m.id));
