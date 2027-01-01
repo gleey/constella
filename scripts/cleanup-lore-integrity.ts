@@ -346,9 +346,9 @@ async function cleanPlaceholderDescriptions() {
 // 7. wrongWikiContamination — TV/cartoon wiki cast copied into unrelated series
 // ---------------------------------------------------------------------------
 const WRONG_WIKI_CONTAMINATION = [
-  { anilistId: 119762, title: "Castle", imageHost: "castletv" },
-  { anilistId: 151865, title: "Astro King: Shoukan Yuusha dakedo Kakyuu Ninteisareta node Maid Harem wo Tsukurimasu!", imageHost: "astroboy" },
-  { anilistId: 128521, title: "Get Schooled", imageHost: "thegoldbergs" },
+  { anilistId: 119762, title: "Castle", imageHost: "castletv", emptyForeignNames: ["Dan Tonelli", "Archibald Fosse", "Siobhan O'Doul", "Mike Boyer", "Ron Bigby", "Michael Reed", "Robert Kincaid", "Donald Sparks", "Natalie", "Mary Elizabeth Reed", "Cindy Paralti", "Polkovnik", "Frank Mahoney", "Tina Massey", "Eric Vaughn", "Gordon Burns", "Jack Bronson"] },
+  { anilistId: 151865, title: "Astro King: Shoukan Yuusha dakedo Kakyuu Ninteisareta node Maid Harem wo Tsukurimasu!", imageHost: "astroboy", emptyForeignNames: ["Dr. Domoto", "Platinum", "Guravia", "Blackie Young", "Tsukie Saruta", "Dr. Abullah", "Dr. Abra", "Dr. Tozawa"] },
+  { anilistId: 128521, title: "Get Schooled", imageHost: "thegoldbergs", emptyForeignNames: ["Irene Solomon"] },
 ];
 
 async function cleanWrongWikiContamination() {
@@ -361,10 +361,12 @@ async function cleanWrongWikiContamination() {
     if (!media) { log(`  media not found: ${target.anilistId} — skip`); continue; }
     const rows = await prisma.character.findMany({
       where: { mediaId: media.id },
-      select: { id: true, name: true, imageUrl: true },
+      select: { id: true, name: true, imageUrl: true, _count: { select: { descriptions: true, sourceRelations: true, targetRelations: true } } },
     });
+    const emptyForeign = new Set(target.emptyForeignNames.map((name) => name.toLowerCase()));
     const bad = rows.filter((c) =>
-      (c.imageUrl || "").toLowerCase().includes(`static.wikia.nocookie.net/${target.imageHost}/`),
+      (c.imageUrl || "").toLowerCase().includes(`static.wikia.nocookie.net/${target.imageHost}/`) ||
+      (!c.imageUrl && emptyForeign.has(c.name.toLowerCase()) && c._count.descriptions === 0 && c._count.sourceRelations === 0 && c._count.targetRelations === 0),
     );
     for (const ch of bad) {
       log(`  DELETE ${ch.name} from "${media.title}" (${ch.id})`);
