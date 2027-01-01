@@ -589,6 +589,11 @@ export async function parseWithOpenAICompatible(
   const prompt = userPrompt.length > settings.promptChars ? userPrompt.slice(0, settings.promptChars) + "\n...(truncated for context)" : userPrompt;
   let lastErr: unknown = null;
   for (const model of models) {
+    const capKey = dailyCapKey(baseUrl, model);
+    if (isDailyCapCoolingDown(capKey)) {
+      console.warn(`[${label}] Melewati ${model} (cooldown daily_cap hingga UTC midnight).`);
+      continue;
+    }
     for (let attempt = 1; attempt <= 3; attempt++) {
       let response: Response;
       try {
@@ -632,8 +637,9 @@ export async function parseWithOpenAICompatible(
           errJson = JSON.parse(errText) as { error?: { message?: string } };
         } catch {}
         lastErr = new Error(`${label} API error (429) on ${model}: ${errText}`);
-        if (/daily[_ ]cap|resets at UTC midnight/i.test(errText)) {
-          console.warn(`[${label}] Kuota harian ${model} habis — lanjut ke model/provider berikutnya...`);
+        if (isDailyCapMessage(errText)) {
+          noteDailyCapCooldown(capKey);
+          console.warn(`[${label}] Kuota harian ${model} habis — cooldown hingga UTC midnight, lanjut ke model/provider berikutnya...`);
           break;
         }
         const waitMatch = errJson.error?.message?.match(/in (\d+(?:\.\d+)?s)/);
@@ -701,6 +707,38 @@ export function isTimeoutMessage(msg: string): boolean {
  *  region_blocked). Retrying other models on the same provider wastes budget. */
 export function isRegionBlockedMessage(msg: string): boolean {
   return /User location is not supported|FAILED_PRECONDITION|region_blocked/i.test(msg);
+}
+
+/** Per-user daily spending/request cap (e.g. Freepi 429 daily_cap). Repeating
+ *  the same model on subsequent characters wastes budget until UTC midnight. */
+export function isDailyCapMessage(msg: string): boolean {
+  return /daily[_ ]cap|resets at UTC midnight/i.test(msg);
+}
+
+const modelDailyCapUntil = new Map<string, number>();
+
+function dailyCapKey(baseUrl: string, model: string): string {
+  return `${baseUrl.replace(/\/+$/, "").toLowerCase()}|${model.toLowerCase()}`;
+}
+
+function nextUtcMidnightMs(now = Date.now()): number {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+}
+
+function isDailyCapCoolingDown(key: string): boolean {
+  const until = modelDailyCapUntil.get(key) ?? 0;
+  if (until > Date.now()) return true;
+  if (until > 0) modelDailyCapUntil.delete(key);
+  return false;
+}
+
+function noteDailyCapCooldown(key: string): void {
+  modelDailyCapUntil.set(key, nextUtcMidnightMs());
+}
+
+export function resetDailyCapCooldowns(): void {
+  modelDailyCapUntil.clear();
 }
 
 export function noteTimeoutIf(msg: string): void {
@@ -831,6 +869,12 @@ export async function parsePromptWithProviders(
     console.log(`[LLM] Mencoba provider ${provider.label} (${provider.models.join(" -> ")})...`);
     for (const rawModel of provider.models) {
       const model = rawModel.replace(/^(gemini\/|models\/)/, "");
+      const openaiBaseUrl = provider.kind === "gemini" ? "" : (provider.baseUrl || "https://api.groq.com/openai/v1");
+      const capKey = openaiBaseUrl ? dailyCapKey(openaiBaseUrl, model) : "";
+      if (capKey && isDailyCapCoolingDown(capKey)) {
+        console.warn(`[${provider.label}] Melewati ${model} (cooldown daily_cap hingga UTC midnight).`);
+        continue;
+      }
       try {
         noteLlmAttempt();
         let text: string;
@@ -855,9 +899,8 @@ export async function parsePromptWithProviders(
           ]);
           text = stripFences(res.text ?? "");
         } else {
-          const baseUrl = provider.baseUrl || "https://api.groq.com/openai/v1";
           const response = await postJsonIPv4(
-            `${baseUrl.replace(/\/+$/, "")}/chat/completions`,
+            `${openaiBaseUrl.replace(/\/+$/, "")}/chat/completions`,
             { Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json" },
             JSON.stringify({
               model,
@@ -873,6 +916,9 @@ export async function parsePromptWithProviders(
           );
           if (!response.ok) {
             const errText = await response.text().catch(() => "");
+            if (response.status === 429 && isDailyCapMessage(errText)) {
+              noteDailyCapCooldown(capKey);
+            }
             throw new Error(`${provider.label} API error (${response.status}) on ${model}: ${errText}`);
           }
           const data = await response.json();

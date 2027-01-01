@@ -885,7 +885,9 @@ async function main() {
   if (onlyMissingLore && !targetId && !seriesSlug) {
     // Followup C1: breadth targeting — media with characters but zero
     // descriptions, dedicated wiki first (same rank order as --resume).
+    const noInfo = retryNoInfo ? new Set<string>() : loadNoInfo();
     const targetIds: string[] = [];
+    let skippedAllNoInfo = 0;
     for (const c of configs) {
       const m = await prisma.media.findUnique({ where: { anilistId: c.anilistId }, select: { id: true } });
       if (!m) continue;
@@ -896,7 +898,22 @@ async function main() {
           where: { character: { mediaId: m.id }, ...realDescWhere },
         }),
       ]);
-      if (charCount > 0 && descCount === 0) targetIds.push(String(c.anilistId));
+      if (charCount > 0 && descCount === 0) {
+        if (c.mainCharacters.length === 0 && noInfo.size > 0) {
+          const chars = await prisma.character.findMany({
+            where: { mediaId: m.id },
+            select: { name: true },
+          });
+          if (chars.every((ch) => noInfo.has(noInfoKey(c.anilistId, ch.name)))) {
+            skippedAllNoInfo++;
+            continue;
+          }
+        }
+        targetIds.push(String(c.anilistId));
+      }
+    }
+    if (skippedAllNoInfo > 0) {
+      console.log(`[SKIP-NOINFO-MEDIA] ${skippedAllNoInfo} seri dilewati (seluruh karakter sudah ditandai NO-INFO).`);
     }
     // K4: drop media a completed pass already proved empty (F7 loop guard).
     const attemptedEmpty = retryEmpty ? new Set<number>() : loadAttemptedEmpty();

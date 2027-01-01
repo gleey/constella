@@ -25,10 +25,11 @@ export interface SyncResultItem {
  */
 export function isBrokenImageUrl(url?: string | null): boolean {
   if (!url || !url.trim()) return true;
-  if (url.startsWith("/images/")) return true;
-  if (isPlaceholderImageUrl(url)) return true;
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return true;
+  if (isPlaceholderImageUrl(trimmed)) return true;
   // Detected hallucinated hashes from previous mock catalogs
-  if (/b(?:1784|2049|2201|2158|2259|2301|2210|13959|33109|3311)\d*-[a-zA-Z0-9]+/.test(url)) {
+  if (/b(?:1784|2049|2201|2158|2259|2301|2210|13959|33109|3311)\d*-[a-zA-Z0-9]+/.test(trimmed)) {
     return true;
   }
   return false;

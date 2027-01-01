@@ -84,10 +84,17 @@ test("rejects verified wiki placeholder URLs without matching real character fil
     "https://static.wikia.nocookie.net/souleater/images/6/6c/Image_Not_Available.png/revision/latest?cb=20150309220628",
     "https://static.wikia.nocookie.net/overgeared/images/7/7c/Noimage.png/revision/latest?cb=20200419184123",
     "https://static.wikia.nocookie.net/illusion-hunter-from-another-world/images/7/7f/Personholder-female.jpg/revision/latest?cb=20250825154746",
+    "https://static.wikia.nocookie.net/something-about-us/images/c/c9/Logo.png/revision/latest/scale-to-width-down/600?cb=20261015015124",
+    "https://static.wikia.nocookie.net/astroboy/images/3/3d/Uran-originaldefault.png/revision/latest?cb=20241023182430",
+    "https://static.wikia.nocookie.net/taming-master/images/6/6c/NoAvail.png/revision/latest?cb=20240101",
+    "https://static.wikia.nocookie.net/world-teacher-isekaishiki-kyouiku-agent/images/5/5e/Default.png/revision/latest?cb=20210205110832",
   ];
   for (const url of placeholders) {
     assert.equal(isPlaceholderImageUrl(url), true, `expected placeholder: ${url}`);
     assert.equal(isBrokenImageUrl(url), true, `expected broken: ${url}`);
+  }
+  for (const raw of ["File:[[File:The Hero Returns.png", "File:{{PAGENAME}}.png", "/images/default.png"]) {
+    assert.equal(isBrokenImageUrl(raw), true, `expected non-http broken: ${raw}`);
   }
 
   const realUrls = [

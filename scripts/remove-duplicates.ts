@@ -25,6 +25,7 @@ const LEGACY_DUPLICATES = [
   { anilistId: 98361, title: "Three Days of Happiness (Novel)", keepAnilistId: 97553, requireEmpty: false },
   { anilistId: 85470, title: "Mushoku Tensei: Jobless Reincarnation (Novel)", keepAnilistId: 85564, requireEmpty: false },
   { anilistId: 136833, title: "Secrets of the Silent Witch (Novel)", keepAnilistId: 136834, requireEmpty: false },
+  { anilistId: 145675, title: "From Old Country Bumpkin to Master Swordsman (curly-apostrophe duplicate)", keepAnilistId: 145614, requireEmpty: false },
   // Empty adaptation/one-shot duplicates where a populated sibling exists:
   { anilistId: 109302, title: "Adachi and Shimamura (empty duplicate)", keepAnilistId: 92550, requireEmpty: true },
   { anilistId: 96798, title: "Classroom of the Elite (empty duplicate)", keepAnilistId: 94970, requireEmpty: true },

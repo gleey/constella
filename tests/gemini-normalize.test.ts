@@ -12,6 +12,7 @@ import {
   resetLlmRequestAttempts,
   getLlmRequestAttempts,
   setLlmAttemptLimit,
+  resetDailyCapCooldowns,
 } from "../src/lib/gemini";
 import { DEFAULT_EXTRACTION_SETTINGS } from "../src/lib/ai-config";
 
@@ -170,6 +171,8 @@ async function main() {
     );
   }) as typeof fetch;
   try {
+    resetDailyCapCooldowns();
+    resetLlmRequestAttempts();
     const dailyResult = await parseWithOpenAICompatible(
       "https://example.invalid/v1",
       "test-key",
@@ -184,7 +187,22 @@ async function main() {
     assert.equal(fallbackCalls, 1, "fallback model must be used once");
     assert.equal(sleepCalls, 0, "daily_cap must not sleep/retry");
     assert.equal(dailyResult.descriptions[0].text, "Fallback model lore.");
+    // Second character must skip the capped model without spending an attempt.
+    await parseWithOpenAICompatible(
+      "https://example.invalid/v1",
+      "test-key",
+      ["capped-model", "good-model"],
+      "Cha Hae-In",
+      "prompt",
+      179,
+      "Test",
+      DEFAULT_EXTRACTION_SETTINGS,
+    );
+    assert.equal(cappedCalls, 1, "daily_cap cooldown must skip capped model across characters");
+    assert.equal(fallbackCalls, 2, "fallback model must serve subsequent characters");
+    assert.equal(getLlmRequestAttempts(), 3, "cooldown skip must not consume an attempt");
   } finally {
+    resetDailyCapCooldowns();
     globalThis.fetch = realFetchDaily;
     globalThis.setTimeout = realSetTimeout;
   }

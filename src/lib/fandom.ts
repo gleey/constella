@@ -1760,6 +1760,7 @@ const PLACEHOLDER_IMAGE_PATTERNS = [
   "placeholder",
   "default.jpg",
   "_default.",
+  "originaldefault.",
   "default-profile",
   "default_profile",
   "no_image",
@@ -1778,7 +1779,7 @@ const PLACEHOLDER_IMAGE_PATTERNS = [
   "webcomic_webtoon_thumbnail",
 ];
 
-const PLACEHOLDER_FILENAME_RE = /\/(?:male|female|ina|absent|mibi|example)\.(?:png|jpe?g|webp|gif)(?:[/?#]|$)/i;
+const PLACEHOLDER_FILENAME_RE = /\/(?:male|female|ina|absent|mibi|example|logo|noavail|default)\.(?:png|jpe?g|webp|gif)(?:[/?#]|$)/i;
 
 export function isPlaceholderImageUrl(url: string): boolean {
   const lower = url.toLowerCase();
@@ -2616,7 +2617,7 @@ async function fetchHubWikiCharacters(
       batch.map(async (c) => {
         if (c.imageUrl && c.imageUrl.startsWith("File:")) {
           const direct = await resolveWikiFileUrl(subdomain, c.imageUrl, { throwOnTransient: true });
-          if (direct) c.imageUrl = direct;
+          c.imageUrl = direct ?? "";
         } else if (!c.imageUrl) {
           const img = await fetchCharacterImage(`${subdomain}#${pageTitle}`, c.name, [], { throwOnTransient: true });
           if (img) c.imageUrl = img;
