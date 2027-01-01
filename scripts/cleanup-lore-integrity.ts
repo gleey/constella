@@ -29,12 +29,15 @@
  *   npx tsx -r dotenv/config scripts/cleanup-lore-integrity.ts --only=misattributedNew
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import { prisma } from "../src/lib/prisma";
 import {
   buildIdentityEntries,
   findForeignDescriptionOwner,
 } from "../src/lib/name-resolution";
 import { isMultiSeriesWiki, isHubWiki } from "../src/lib/fandom";
+import { isEmptyWrongWikiHusk } from "../src/lib/data-cleanup-guards";
 
 const APPLY = process.argv.includes("--apply");
 const ONLY = process.argv.find((a) => a.startsWith("--only="))?.split("=")[1];
@@ -361,16 +364,41 @@ async function cleanWrongWikiContamination() {
     if (!media) { log(`  media not found: ${target.anilistId} — skip`); continue; }
     const rows = await prisma.character.findMany({
       where: { mediaId: media.id },
-      select: { id: true, name: true, imageUrl: true, _count: { select: { descriptions: true, sourceRelations: true, targetRelations: true } } },
+      select: {
+        id: true, name: true, aliases: true, imageUrl: true,
+        _count: { select: { descriptions: true, statuses: true, factionMemberships: true, sourceRelations: true, targetRelations: true, sourceProvenance: true } },
+      },
     });
     const emptyForeign = new Set(target.emptyForeignNames.map((name) => name.toLowerCase()));
-    const bad = rows.filter((c) =>
-      (c.imageUrl || "").toLowerCase().includes(`static.wikia.nocookie.net/${target.imageHost}/`) ||
-      (!c.imageUrl && emptyForeign.has(c.name.toLowerCase()) && c._count.descriptions === 0 && c._count.sourceRelations === 0 && c._count.targetRelations === 0),
-    );
+    const bad = rows.filter((c) => isEmptyWrongWikiHusk(c, target.imageHost, emptyForeign));
+    if (APPLY && bad.length > 0) {
+      const ids = bad.map((c) => c.id);
+      const backup = {
+        media,
+        characters: await prisma.character.findMany({ where: { id: { in: ids } } }),
+        descriptions: await prisma.characterDescription.findMany({ where: { characterId: { in: ids } } }),
+        statuses: await prisma.characterStatus.findMany({ where: { characterId: { in: ids } } }),
+        memberships: await prisma.factionMembership.findMany({ where: { characterId: { in: ids } } }),
+        relations: await prisma.relationship.findMany({ where: { OR: [{ sourceCharacterId: { in: ids } }, { targetCharacterId: { in: ids } }] } }),
+        provenance: await prisma.characterSourceProvenance.findMany({ where: { characterId: { in: ids } } }),
+      };
+      const backupPath = path.join("/tmp/opencode", `wrong-wiki-backup-${target.anilistId}-${Date.now()}.json`);
+      fs.mkdirSync(path.dirname(backupPath), { recursive: true });
+      fs.writeFileSync(backupPath, JSON.stringify(backup, null, 2));
+      log(`  Backup: ${backupPath}`);
+    }
     for (const ch of bad) {
       log(`  DELETE ${ch.name} from "${media.title}" (${ch.id})`);
-      if (APPLY) await deleteCharacterAndData(ch.id);
+      if (APPLY) {
+        await prisma.$transaction(async (tx) => {
+          await tx.characterDescription.deleteMany({ where: { characterId: ch.id } });
+          await tx.characterStatus.deleteMany({ where: { characterId: ch.id } });
+          await tx.factionMembership.deleteMany({ where: { characterId: ch.id } });
+          await tx.relationship.deleteMany({ where: { OR: [{ sourceCharacterId: ch.id }, { targetCharacterId: ch.id }] } });
+          await tx.characterSourceProvenance.deleteMany({ where: { characterId: ch.id } });
+          await tx.character.delete({ where: { id: ch.id } });
+        });
+      }
     }
     if (APPLY) {
       await prisma.media.updateMany({

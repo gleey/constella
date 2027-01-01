@@ -16,9 +16,12 @@ import { isBrokenImageUrl } from "../src/lib/auto-sync";
 import {
   canonicalNameKey,
   duplicateKey,
-  duplicateKeyTokens,
   isDuplicateAllowlisted,
 } from "../src/lib/name-resolution";
+import {
+  cleanDuplicateName,
+  shouldMergeDuplicateGroup,
+} from "../src/lib/data-cleanup-guards";
 
 const LEGACY_DUPLICATES = [
   { anilistId: 85364, title: "One Punch Man (Webcomic)", keepAnilistId: 74347, requireEmpty: false },
@@ -73,11 +76,6 @@ const cleanedName = (s: string) =>
     .replace(/ {2,}/g, " ")
     .trim();
 
-// Integrity plan 4.1 + hardening A1: romanization duplicates share the
-// detection key ("Lee Ho Jae" == "Ho-Jae Lee", "Uruma/Ran" == "Ran Uruma",
-// quoted names, zero-width variants). See duplicateKey in name-resolution.
-const tokenSetKey = duplicateKey;
-
 type MergeChar = {
   id: string;
   name: string;
@@ -110,7 +108,7 @@ async function mergeDuplicateCharacters(apply: boolean) {
 
   const groups = new Map<string, typeof all>();
   for (const c of all) {
-    const key = tokenSetKey(cleanedName(c.name));
+    const key = duplicateKey(cleanDuplicateName(c.name));
     if (!key || isDuplicateAllowlisted(c.mediaId, key)) continue;
     const k = `${c.mediaId}\u0000${key}`;
     const a = groups.get(k) ?? [];
@@ -172,28 +170,32 @@ async function mergeDuplicateCharacters(apply: boolean) {
 
   let mergedGroups = 0;
   let mergedChars = 0;
-  const samples: unknown[] = [];
   const deletedIds = new Set<string>();
-  const backupDir = path.dirname("/tmp/opencode/merge-backup.json");
-  if (apply) fs.mkdirSync(backupDir, { recursive: true });
+  const backupPath = path.join(
+    "/tmp/opencode",
+    `merge-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.json`,
+  );
+  if (apply) fs.mkdirSync(path.dirname(backupPath), { recursive: true });
   for (const [, groupMembers] of groups.entries()) {
     // A manual pair may also form a token-set group; never merge twice.
     const members = groupMembers.filter((m) => !deletedIds.has(m.id));
     if (members.length < 2) continue;
     const title = members[0].media.title;
-    const tokens = duplicateKeyTokens(members[0].name);
+    if (title === "Wind Breaker") {
+      console.log(`- SKIP protected media: "${title}"`);
+      continue;
+    }
+    const cleanName = cleanDuplicateName(members[0].name);
     // Groups reviewed per-row and judged distinct people: never merge.
-    if (SKIP_GROUPS.has(`${title}\0${duplicateKey(members[0].name)}`)) {
-      console.log(`- SKIP reviewed-distinct: "${members[0].name}" x${members.length} in "${title}"`);
+    if (SKIP_GROUPS.has(`${title}\0${duplicateKey(cleanName)}`)) {
+      console.log(`- SKIP reviewed-distinct: "${cleanName}" x${members.length} in "${title}"`);
       continue;
     }
     // Single-token names may be different people (Requiem's Richard/Edward):
-    // merge only when every row has the IDENTICAL name (verified same-person
-    // husks: Phante/Beru/Hades), or the group came from MANUAL_CANONICAL.
-    // Requiem never merges (plan 4.1/§7.4) — already proven different people.
-    const identicalNames = new Set(members.map((m) => normName(m.name))).size === 1;
-    if (title === "Requiem of the Rose King" || (tokens.length < 2 && !identicalNames)) {
-      console.log(`- SKIP manual: "${members[0].name}" x${members.length} in "${title}" (tokens<2 or Requiem)`);
+    // merge only when every row has the IDENTICAL cleaned name (verified same-person
+    // husks: Phante/Beru/Hades). Requiem and Wind Breaker never merge.
+    if (!shouldMergeDuplicateGroup(title, members.map((m) => m.name))) {
+      console.log(`- SKIP manual: "${cleanName}" x${members.length} in "${title}" (tokens<2, Requiem, or Wind Breaker)`);
       continue;
     }
     const sorted = [...members].sort((a, b) => {
@@ -225,7 +227,8 @@ async function mergeDuplicateCharacters(apply: boolean) {
       }),
       provenance: await prisma.characterSourceProvenance.findMany({ where: { characterId: { in: groupIds } } }),
     };
-    samples.push(backup);
+    // Persist the backup before the transaction commits so a crash cannot lose restore data.
+    fs.writeFileSync(backupPath, JSON.stringify(backup, null, 2));
 
     await prisma.$transaction(async (tx) => {
       // Relations: drop intra-group edges and exact pair+type+validFrom dupes
@@ -308,15 +311,12 @@ async function mergeDuplicateCharacters(apply: boolean) {
       await tx.character.deleteMany({ where: { id: { in: dropIds } } });
     });
     for (const d of drops) deletedIds.add(d.id);
-    // Backup written per group so a crash mid-run keeps earlier groups.
-    fs.writeFileSync("/tmp/opencode/merge-backup.json", JSON.stringify(samples, null, 2));
     mergedGroups++;
     mergedChars += drops.length;
   }
 
   if (apply) {
-    fs.writeFileSync("/tmp/opencode/merge-backup.json", JSON.stringify(samples, null, 2));
-    console.log(`✓ Merged ${mergedChars} chars in ${mergedGroups} groups; backup: /tmp/opencode/merge-backup.json`);
+    console.log(`✓ Merged ${mergedChars} chars in ${mergedGroups} groups; backup: ${backupPath}`);
   } else {
     console.log("dry-run only — re-run with --apply (and --characters) to persist");
   }
