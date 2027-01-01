@@ -54,14 +54,22 @@ async function markLoreCharactersKnown() {
       name: true,
       media: { select: { title: true } },
       descriptions: { select: { text: true } },
+      sourceProvenance: { where: { field: "debut" }, select: { confidence: true } },
     },
   });
 
   const knownIds: string[] = [];
+  let skippedRosterOnly = 0;
   for (const c of charsWithDesc) {
-    if (c.descriptions.some((d) => !d.text.includes(TEMPLATE_MARKER))) {
-      knownIds.push(c.id);
+    if (!c.descriptions.some((d) => !d.text.includes(TEMPLATE_MARKER))) continue;
+    // Skip LLM-estimated debuts recorded as roster-only unless an authoritative/corroborated debut exists.
+    const hasRosterOnlyDebut = c.sourceProvenance.some((p) => p.confidence === "roster-only");
+    const hasTrustedDebut = c.sourceProvenance.some((p) => p.confidence !== "roster-only");
+    if (hasRosterOnlyDebut && !hasTrustedDebut) {
+      skippedRosterOnly++;
+      continue;
     }
+    knownIds.push(c.id);
   }
 
   for (let i = 0; i < knownIds.length; i += 500) {
@@ -71,7 +79,7 @@ async function markLoreCharactersKnown() {
     });
   }
 
-  console.log(`[1/3] Lore-backed debuts marked known: ${knownIds.length}`);
+  console.log(`[1/3] Lore-backed debuts marked known: ${knownIds.length} (skipped roster-only debut: ${skippedRosterOnly})`);
 }
 
 async function assignProtagonists() {

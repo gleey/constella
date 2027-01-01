@@ -513,6 +513,10 @@ async function parseWithGoogleGenAI(
         ]);
 
         const text = response.text?.trim() ?? "";
+        if (!text) {
+          const finishReason = response.candidates?.[0]?.finishReason;
+          throw new Error(`${label} returned empty content on ${model}${finishReason ? ` (finishReason=${finishReason})` : ""}`);
+        }
         const parsed = JSON.parse(text);
         const normalized = normalizeGeminiOutput(parsed, totalChapters, characterName);
         noteLlmSuccess();

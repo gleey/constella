@@ -594,7 +594,7 @@ export async function enrichMedia(config: SeriesMapping, options: EnrichOptions 
         ...(sourcedLast !== null ? { lastAppearanceChapter: sourcedLast } : {}),
       },
     });
-    if (sourcedDebut === null) {
+    if (sourcedDebut === null && !dbChar.debutKnown) {
       // LLM-estimated debut: recorded, but never as authoritative data.
       await recordProvenance(dbChar.id, loreSource, "debut", { confidence: "roster-only" });
     }

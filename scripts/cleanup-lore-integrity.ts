@@ -119,19 +119,25 @@ async function cleanWebtoonPhantomRoster() {
   }
 
   let removed = 0;
-  let mediaAffected = new Set<string>();
+  const mediaAffected = new Set<string>();
   for (const [, members] of groups) {
     // Only groups spanning ≥3 distinct media are phantom rosters.
     const mediaIds = new Set(members.map((m) => m.mediaId));
     if (mediaIds.size < 3) continue;
-    // Confirm at least one member's media has a bare hub wikiHost.
-    const hasBareHub = members.some((m) => {
+    // Match either a media with a bare hub wikiHost OR an image hosted on a known hub wiki
+    // (covers previously cleared wikiHost=null rows from the old webtoon phantom roster leak).
+    const hasHubOrigin = members.some((m) => {
       const wh = m.media.wikiHost;
-      if (!wh) return false;
-      const target = wh.replace(/\.fandom\.com$/, "");
-      return !target.includes("#") && (isHubWiki(target) || isMultiSeriesWiki(target));
+      if (wh) {
+        const target = wh.replace(/\.fandom\.com$/, "");
+        if (!target.includes("#") && (isHubWiki(target) || isMultiSeriesWiki(target))) {
+          return true;
+        }
+      }
+      const imgHost = /^https?:\/\/static\.wikia\.nocookie\.net\/([^/]+)\/images\//i.exec(m.imageUrl)?.[1];
+      return Boolean(imgHost && (isHubWiki(imgHost) || isMultiSeriesWiki(imgHost)));
     });
-    if (!hasBareHub) continue;
+    if (!hasHubOrigin) continue;
 
     for (const m of members) {
       // Safety: never delete a row that gained real lore since the audit.

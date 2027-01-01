@@ -1756,14 +1756,35 @@ export async function resolveFandomWikiSubdomain(
   return null;
 }
 
-function isPlaceholderImageUrl(url: string): boolean {
+const PLACEHOLDER_IMAGE_PATTERNS = [
+  "placeholder",
+  "default.jpg",
+  "_default.",
+  "default-profile",
+  "default_profile",
+  "no_image",
+  "no-image",
+  "noimage",
+  "nopicavailable",
+  "no_pic_available",
+  "no_photo_available",
+  "no_picture_available",
+  "image_not_available",
+  "personholder",
+  "profile-icon",
+  "ucp-internal-test-starter-commons",
+  "wiki_character.jpeg",
+  "wiki_product.jpeg",
+  "webcomic_webtoon_thumbnail",
+];
+
+const PLACEHOLDER_FILENAME_RE = /\/(?:male|female|ina|absent|mibi|example)\.(?:png|jpe?g|webp|gif)(?:[/?#]|$)/i;
+
+export function isPlaceholderImageUrl(url: string): boolean {
   const lower = url.toLowerCase();
   return (
-    lower.includes("placeholder") ||
-    lower.includes("default.jpg") ||
-    lower.includes("_default.") ||
-    lower.includes("no_image") ||
-    lower.includes("no-image")
+    PLACEHOLDER_IMAGE_PATTERNS.some((pat) => lower.includes(pat)) ||
+    PLACEHOLDER_FILENAME_RE.test(lower)
   );
 }
 
@@ -2556,7 +2577,7 @@ async function fetchHubWikiCharacters(
             continue;
           }
           const img = p.thumbnail?.source || p.original?.source || "";
-          add(title, img);
+          add(title, img && !isPlaceholderImageUrl(img) ? img : "");
         }
       }
     } catch (e) {
