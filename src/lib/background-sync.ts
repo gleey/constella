@@ -43,6 +43,8 @@ import { resolveTotalChapters } from "./chapter-count";
 import { acquireSyncLock, isSyncLockHeld, SYNC_LOCKS, type SyncLockHandle } from "./sync-lock";
 import { recordProvenance, type ProvenanceSource } from "./provenance";
 import { isBrokenImageUrl } from "./auto-sync";
+import { cacheClear } from "./api-cache";
+import { resetFetchPool } from "./fetch-pool";
 
 // ---------------------------------------------------------------------------
 // State
@@ -390,6 +392,12 @@ async function runCatalogSync(
       cancelled = true;
       addLog("[Catalog Sync] Proses dibatalkan oleh pengguna.");
       break;
+    }
+    // Catalog-wide sync probes many unique Fandom origins; drop pooled clients
+    // and cached wikitext regularly so the 887 MB VM does not OOM (batch11/12/29).
+    if (sIdx > 0 && sIdx % 5 === 0) {
+      cacheClear();
+      resetFetchPool();
     }
     const target = targets[sIdx];
     globalState.currentSeries = target.titleHint || `AniList #${target.anilistId}`;
